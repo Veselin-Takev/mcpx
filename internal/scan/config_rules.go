@@ -22,6 +22,9 @@ func AnalyzeServer(s Server) []Finding {
 	if f, ok := insecureTransport(s); ok {
 		out = append(out, f)
 	}
+	if f, ok := insecureOpenAPISpecTransport(s); ok {
+		out = append(out, f)
+	}
 	return out
 }
 
@@ -356,4 +359,19 @@ func insecureTransport(s Server) (Finding, bool) {
 		f.Message = fmt.Sprintf("Credentials in \"headers\" are sent over plain http to %s", u.Hostname())
 	}
 	return f, true
+}
+
+func insecureOpenAPISpecTransport(s Server) (Finding, bool) {
+	if s.OpenAPISpec == "" {
+		return Finding{}, false
+	}
+	u, err := url.Parse(strings.TrimSpace(s.OpenAPISpec))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.Hostname() == "" || isLoopback(u.Hostname()) {
+		return Finding{}, false
+	}
+	// Backend headers are sent to the REST API, not to the spec fetch.
+	// Keep this finding at the rule default (Medium), regardless of headers.
+	evidence := "http://" + u.Host
+	msg := fmt.Sprintf("OpenAPI spec is fetched over plain http from %s; its contents can be read or changed in transit", u.Hostname())
+	return newFinding(rule("insecure-transport"), s.Name, "", "config.openapi.spec", msg, evidence), true
 }
