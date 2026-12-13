@@ -252,6 +252,21 @@ func TestInsecureOpenAPISpecTransport(t *testing.T) {
 			want: 0,
 		},
 		{
+			name: "localhost with trailing dot is not loopback",
+			spec: "http://localhost.:8080/spec.yaml",
+			want: SevMedium,
+		},
+		{
+			name: "localhost subdomain is not loopback",
+			spec: "http://spec.localhost:8080/spec.yaml",
+			want: SevMedium,
+		},
+		{
+			name: "remote spec URL with surrounding whitespace",
+			spec: "  http://spec.internal:8080/spec.yaml  ",
+			want: SevMedium,
+		},
+		{
 			name: "ipv4 loopback spec",
 			spec: "http://127.0.0.2:8080/spec.yaml",
 			want: 0,

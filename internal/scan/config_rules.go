@@ -361,12 +361,23 @@ func insecureTransport(s Server) (Finding, bool) {
 	return f, true
 }
 
+// isLoopbackOpenAPISpecHost matches the gateway's spec-fetch policy: only
+// localhost itself and loopback IP literals are exempt. Names such as
+// localhost. and *.localhost are not trusted as loopback.
+func isLoopbackOpenAPISpecHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func insecureOpenAPISpecTransport(s Server) (Finding, bool) {
 	if s.OpenAPISpec == "" {
 		return Finding{}, false
 	}
 	u, err := url.Parse(strings.TrimSpace(s.OpenAPISpec))
-	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.Hostname() == "" || isLoopback(u.Hostname()) {
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.Hostname() == "" || isLoopbackOpenAPISpecHost(u.Hostname()) {
 		return Finding{}, false
 	}
 	// Backend headers are sent to the REST API, not to the spec fetch.
