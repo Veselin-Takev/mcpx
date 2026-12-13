@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- `mcpx scan`: MCPX015 now reports remote, non-loopback HTTP OpenAPI spec URLs as separate medium-severity findings, regardless of configured backend headers. Finding evidence contains only the scheme and host. Affected: v0.4.0.
+
 ### Fixed
 
 - A cached tool's JSON reply that stalls past `request_timeout`, or is cut by a connection reset before its body is complete, now gets the documented `502` JSON-RPC error instead of a dropped connection. This applies to the request that makes the backend call (the cache leader) for a reply within `cache.max_body_bytes`; a request that waited for the leader and then calls the backend itself, and an over-size reply, still get the cut reply as before. A reset is not counted for the circuit breaker, except a half-open probe that resets before its first byte, which counts as the failed probe (#263).
