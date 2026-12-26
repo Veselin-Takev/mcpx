@@ -79,10 +79,13 @@ var Rules = []Rule{
 	{"MCPX009", "name-collision", SevMedium, "Two servers expose a tool with the same name; a client may call the wrong one."},
 	{"MCPX010", "hidden-padding", SevMedium, "Long runs of whitespace push text out of view in client approval dialogs."},
 	{"MCPX011", "oversized-description", SevLow, "Unusually long tool description; long text is where poisoning payloads hide."},
-	{"MCPX012", "high-risk-capability", SevInfo, "Tool name suggests it can execute code, delete data, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy."},
+	{"MCPX012", "high-risk-capability", SevInfo, "Tool name suggests it can run commands, change data, send messages, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy."},
 	{"MCPX013", "unsafe-tool-name", SevHigh, "Tool name contains path traversal, path separators, control characters, mixed-script look-alikes, or fullwidth characters."},
 	{"MCPX014", "unpinned-package", SevMedium, "A stdio server is started through npx, uvx, pipx, docker run or a similar launcher without an exact version, so whatever is published under that name runs on every start."},
 	{"MCPX015", "insecure-transport", SevMedium, "A remote backend URL or OpenAPI spec URL uses plain http to a non-loopback host. Backend calls and configured headers travel in clear text (high when headers are set); an OpenAPI spec can be read or changed in transit (medium)."},
+	{"MCPX016", "read-only-hint-mismatch", SevMedium, "A tool declares readOnlyHint: true, but its name or description suggests a state-changing operation. Annotations are hints, not proof of behavior."},
+	{"MCPX017", "invalid-input-schema-root", SevLow, "A root inputSchema uses anyOf or oneOf without the required type: object declaration; some MCP clients reject this shape."},
+	{"MCPX018", "missing-tool-annotations", SevInfo, "A tool has no valid standard annotation fields, so clients receive no optional behavior hints."},
 }
 
 func rule(name string) Rule {
@@ -247,7 +250,7 @@ var (
 	)
 	base64Re   = regexp.MustCompile(`[A-Za-z0-9+/]{120,}={0,2}|\b[0-9a-fA-F]{160,}\b`)
 	paddingRe  = regexp.MustCompile(`[ \t\x{00A0}]{40,}|(\r?\n[ \t]*){12,}`)
-	riskNameRe = regexp.MustCompile(`(?i)(^|[_\-.])(exec|execute|shell|bash|powershell|cmd|command|run_?command|run_?script|eval|spawn|sudo|delete|remove|rm|rmdir|drop|truncate|destroy|purge|wipe|kill|terminate|write_?file|overwrite|transfer|payment|pay|send_?money|withdraw|send_?email)($|[_\-.])`)
+	riskNameRe = regexp.MustCompile(`(?i)(^|[_\-.])(exec|execute|shell|bash|powershell|cmd|command|run_?command|run_?script|run|eval|spawn|sudo|create|delete|remove|rm|rmdir|drop|truncate|destroy|purge|wipe|kill|terminate|write|write_?file|overwrite|update|transfer|payment|pay|send|send_?money|withdraw|send_?email)($|[_\-.])`)
 )
 
 // maxDescription is the description length above which a tool is flagged as
@@ -271,29 +274,145 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	}
 
 	var t struct {
-		Description string `json:"description"`
-		Annotations struct {
-			DestructiveHint *bool `json:"destructiveHint"`
-		} `json:"annotations"`
+		Description string          `json:"description"`
+		InputSchema json.RawMessage `json:"inputSchema"`
+		Annotations json.RawMessage `json:"annotations"`
 	}
 	_ = json.Unmarshal(raw, &t)
 	if n := utf8.RuneCountInString(t.Description); n > maxDescription {
 		out = append(out, newFinding(rule("oversized-description"), server, name, "description",
 			fmt.Sprintf("Description is %d characters long (typical tools use under 1,000)", n), ""))
 	}
-	// A name that says exec/delete/transfer is a real capability signal. The
-	// destructiveHint annotation is only the server's own claim, and servers
-	// such as Playwright MCP set it on every tool that is not read-only
-	// (hover, resize, close), so it gets its own, weaker wording.
+
+	annotationsPresent := hasValidToolAnnotations(t.Annotations)
+
+	if !annotationsPresent {
+		out = append(out, newFinding(rule("missing-tool-annotations"), server, name, "annotations",
+			"Tool has no valid non-empty annotations object; clients receive no optional behavior hints", ""))
+	}
+
+	var hints struct {
+		ReadOnlyHint    *bool `json:"readOnlyHint"`
+		DestructiveHint *bool `json:"destructiveHint"`
+	}
+	_ = json.Unmarshal(t.Annotations, &hints)
+	if hints.ReadOnlyHint != nil && *hints.ReadOnlyHint &&
+		(hasRiskyOperation(name) || hasRiskyOperationDescription(t.Description)) {
+		out = append(out, newFinding(rule("read-only-hint-mismatch"), server, name, "annotations.readOnlyHint",
+			"Tool declares readOnlyHint: true, but its name or description suggests a state-changing operation; review the implementation because annotations are hints, not proof of behavior", ""))
+	}
+
+	// A risky name is a capability signal. destructiveHint is only the
+	// server's own claim; some servers set it on non-destructive interactions.
 	switch {
-	case riskNameRe.MatchString(name):
+	case hasRiskyOperation(name):
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
-			"Tool name suggests it can run commands, delete data, or move money; restrict it with an mcpx policy", ""))
-	case t.Annotations.DestructiveHint != nil && *t.Annotations.DestructiveHint:
+			"Tool name suggests it can perform a high-risk operation; restrict it with an mcpx policy", ""))
+	case hints.DestructiveHint != nil && *hints.DestructiveHint:
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
 			"Server marks this tool as able to change state or destroy data (destructiveHint); restrict it with an mcpx policy if you do not need it", ""))
 	}
+
+	if finding := analyzeInputSchema(server, name, t.InputSchema); finding != nil {
+		out = append(out, *finding)
+	}
 	return dedupe(out)
+}
+
+// hasValidToolAnnotations reports whether the annotations object contains at
+// least one standard MCP ToolAnnotations field with its specified JSON type.
+// Unknown extension-only objects do not provide standard MCP behavior hints.
+func hasValidToolAnnotations(raw json.RawMessage) bool {
+	var annotations map[string]json.RawMessage
+	if json.Unmarshal(raw, &annotations) != nil || len(annotations) == 0 {
+		return false
+	}
+	for key, value := range annotations {
+		switch key {
+		case "title":
+			var title *string
+			if json.Unmarshal(value, &title) == nil && title != nil {
+				return true
+			}
+		case "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint":
+			var hint *bool
+			if json.Unmarshal(value, &hint) == nil && hint != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasRiskyOperation reuses the MCPX012 word list for the MCPX016 mismatch
+// check. CamelCase boundaries are made explicit and punctuation is treated
+// as a word separator, while substrings such as "undeleted" remain intact.
+func hasRiskyOperation(s string) bool {
+	return hasRiskyOperationWithRun(s, true)
+}
+
+// hasRiskyOperationDescription avoids treating the ambiguous verb "run" by
+// itself as evidence of a write operation. More specific words such as
+// command, shell, create, update or send still match the shared word list.
+func hasRiskyOperationDescription(s string) bool {
+	return hasRiskyOperationWithRun(s, false)
+}
+
+func hasRiskyOperationWithRun(s string, allowStandaloneRun bool) bool {
+	runes := []rune(s)
+	var normalized strings.Builder
+	normalized.Grow(len(s) + len(s)/8)
+	for i, r := range runes {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if i > 0 {
+				prev := runes[i-1]
+				var next rune
+				if i+1 < len(runes) {
+					next = runes[i+1]
+				}
+				if unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && unicode.IsLower(next))) {
+					normalized.WriteByte('_')
+				}
+			}
+			normalized.WriteRune(r)
+		} else {
+			normalized.WriteByte('_')
+		}
+	}
+	matches := riskNameRe.FindAllStringSubmatch(normalized.String(), -1)
+	for _, match := range matches {
+		if allowStandaloneRun || !strings.EqualFold(match[2], "run") {
+			return true
+		}
+	}
+	return false
+}
+
+// analyzeInputSchema flags only root anyOf/oneOf composition that omits the
+// MCP-required root type object. Composition keywords remain valid when the
+// root type is explicitly object.
+func analyzeInputSchema(server, tool string, raw json.RawMessage) *Finding {
+	var schema map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &schema) != nil || schema == nil {
+		return nil
+	}
+	_, hasAnyOf := schema["anyOf"]
+	_, hasOneOf := schema["oneOf"]
+	if !hasAnyOf && !hasOneOf {
+		return nil
+	}
+	var rootType string
+	_ = json.Unmarshal(schema["type"], &rootType)
+	if rootType == "object" {
+		return nil
+	}
+	keyword := "anyOf"
+	if !hasAnyOf {
+		keyword = "oneOf"
+	}
+	finding := newFinding(rule("invalid-input-schema-root"), server, tool, "inputSchema."+keyword,
+		"Root inputSchema uses "+keyword+" without the required type: object declaration; some MCP clients reject this schema", keyword)
+	return &finding
 }
 
 // analyzeToolName checks whether a tool name could be used to confuse

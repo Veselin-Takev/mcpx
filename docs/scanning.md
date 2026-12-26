@@ -80,7 +80,7 @@ Rule pages
   name-collision         https://rohitgollarahalli.github.io/mcpx/rules/MCPX009/
   high-risk-capability   https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/
 
-Summary  2 servers, 7 tools inspected — 1 critical, 4 high, 2 medium, 2 info
+Summary  2 servers, 7 tools inspected — 1 critical, 4 high, 2 medium, 3 info
 ```
 
 

@@ -21,6 +21,9 @@ scanning, each alert links here. Severity decides the exit code: `--fail-on`
 | MCPX013 | unsafe-tool-name | high |
 | MCPX014 | unpinned-package | medium |
 | MCPX015 | insecure-transport | medium, high with headers |
+| MCPX016 | read-only-hint-mismatch | medium |
+| MCPX017 | invalid-input-schema-root | low |
+| MCPX018 | missing-tool-annotations | info |
 
 The first thing to check for any finding is whether you trust the server. If
 you do not, remove it from the config. The notes below cover what to do when
@@ -139,10 +142,11 @@ read it in full once. This is a low finding and does not fail the default gate.
 
 ## MCPX012 high-risk-capability
 
-The tool's name says it can execute code, delete data or move money (names
-such as `exec`, `shell`, `delete_file`, `drop_table`, `write_file`,
-`transfer`, `send_email`), or the server marks it with the
-`destructiveHint` annotation. The two cases have different messages. Some
+The tool's name says it can run commands, change data, send messages or move money (names
+such as `exec`, `shell`, `create_note`, `createNote`, `delete_file`, `deleteFile`, `drop_table`,
+`write_file`, `update_record`, `run_task`, `transfer` or `send_email`), or the
+server marks it with the `destructiveHint` annotation. Risky operation names
+are matched as complete words, including camelCase boundaries. The two cases have different messages. Some
 servers (Playwright MCP, for one) set `destructiveHint` on every tool that
 is not read-only, including `browser_hover` and `browser_resize`, so treat
 that hint as the server's claim rather than proof of a dangerous capability.
@@ -212,3 +216,54 @@ and query strings can contain credentials.
 
 Use HTTPS for both the backend and the spec. If a service only speaks plain
 HTTP, reach it over a tunnel or VPN, or use loopback where appropriate.
+
+## MCPX016 read-only-hint-mismatch
+
+The tool declares `annotations.readOnlyHint: true`, but its name or description
+contains wording associated with state-changing operations, such as `create`,
+`delete`, `remove`, `drop`, `write`, `update` or `send`. The rule reuses the
+MCPX012 risky-operation vocabulary and recognizes both separated names such as
+`delete_file` and camelCase names such as `deleteFile`. A standalone `run` is
+considered a signal in a tool name (for example, `runTask`), but not by itself
+in natural-language descriptions: this avoids flagging benign text such as
+`Run a read-only SQL query`. More specific wording such as `run a shell command`
+still matches through `shell` and `command`. It matches complete words, not
+substrings such as `undeleted`.
+
+MCP annotations are hints, not guarantees about a tool's behavior. Treat this
+as an inconsistency to review against the implementation; it is not proof that
+the tool changes state. Confirm the behavior with the server author and correct
+the annotation or tool description. Do not rely on the hint alone for access
+control.
+
+## MCPX017 invalid-input-schema-root
+
+The MCP `inputSchema` root must declare `type: object`. A root `anyOf` or
+`oneOf` without that declaration can be rejected by some MCP clients and is
+reported as low severity.
+
+Composition keywords remain valid below the root, and they may also appear
+alongside a root `type: object`. For example, a schema containing both
+`{"type":"object"}` and a root `anyOf` is not reported by this rule. The
+scanner checks only root-level `anyOf` and `oneOf`; it does not flag nested
+composition or root `allOf` under this rule.
+
+Declare `type: object` at the root and keep any valid composition keywords
+alongside it.
+
+## MCPX018 missing-tool-annotations
+
+The tool has no valid standard annotation fields, so clients receive no optional
+behavior hints such as `readOnlyHint`, `destructiveHint`, `idempotentHint` or
+`openWorldHint`. This includes a missing or null `annotations` object, an empty
+object, or an object containing only unknown extension fields or standard
+fields with invalid types.
+
+This is informational: MCP annotations are optional. An object counts as present
+when it contains at least one standard field with the expected JSON type:
+`title` as a string, or `readOnlyHint`, `destructiveHint`, `idempotentHint` or
+`openWorldHint` as a boolean. A title-only object and `readOnlyHint: false`
+therefore count as present. An object containing only unknown extension fields,
+or standard fields with invalid types, does not count as a valid annotation
+object for this rule. Add accurate annotations where they help clients
+understand the tool, but do not treat annotations as a security boundary.
