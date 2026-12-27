@@ -378,11 +378,11 @@
                 "level": "note"
               },
               "fullDescription": {
-                "text": "Tool name suggests it can run commands, change data, send messages, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy."
+                "text": "Tool name suggests it can execute code, delete data, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy."
               },
               "help": {
-                "text": "Tool name suggests it can run commands, change data, send messages, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy. How to fix it: https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/",
-                "markdown": "Tool name suggests it can run commands, change data, send messages, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy.\n\n[How to fix it](https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/)"
+                "text": "Tool name suggests it can execute code, delete data, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy. How to fix it: https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/",
+                "markdown": "Tool name suggests it can execute code, delete data, or move money, or the server marks it destructive (destructiveHint). Consider an mcpx policy.\n\n[How to fix it](https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/)"
               },
               "helpUri": "https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/",
               "id": "MCPX012",
@@ -478,11 +478,11 @@
                 "level": "warning"
               },
               "fullDescription": {
-                "text": "A tool declares readOnlyHint: true, but its name or description suggests a state-changing operation. Annotations are hints, not proof of behavior."
+                "text": "A tool declares readOnlyHint: true, but its name suggests a state-changing operation. Annotations are hints, not proof of behavior."
               },
               "help": {
-                "text": "A tool declares readOnlyHint: true, but its name or description suggests a state-changing operation. Annotations are hints, not proof of behavior. How to fix it: https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/",
-                "markdown": "A tool declares readOnlyHint: true, but its name or description suggests a state-changing operation. Annotations are hints, not proof of behavior.\n\n[How to fix it](https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/)"
+                "text": "A tool declares readOnlyHint: true, but its name suggests a state-changing operation. Annotations are hints, not proof of behavior. How to fix it: https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/",
+                "markdown": "A tool declares readOnlyHint: true, but its name suggests a state-changing operation. Annotations are hints, not proof of behavior.\n\n[How to fix it](https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/)"
               },
               "helpUri": "https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/",
               "id": "MCPX016",

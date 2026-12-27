@@ -61,7 +61,7 @@ func TestIssue310FindingsAcrossReportFormats(t *testing.T) {
 		Configs: []ConfigFile{{Path: "/repo/mcp.json", Client: "test", Servers: 1}},
 		Servers: []ServerResult{{Server: Server{Name: "srv", Transport: "stdio", Command: "server"}, Tools: []string{"deleteFile", "schema", "lookup"}}},
 		Findings: []Finding{
-			{RuleID: "MCPX016", Rule: "read-only-hint-mismatch", Severity: SevMedium, Server: "srv", Tool: "deleteFile", Location: "annotations.readOnlyHint", Message: "readOnlyHint conflicts with operation wording", Source: "/repo/mcp.json", Line: 3},
+			{RuleID: "MCPX016", Rule: "read-only-hint-mismatch", Severity: SevMedium, Server: "srv", Tool: "deleteFile", Location: "annotations.readOnlyHint", Message: "readOnlyHint conflicts with tool name", Source: "/repo/mcp.json", Line: 3},
 			{RuleID: "MCPX017", Rule: "invalid-input-schema-root", Severity: SevLow, Server: "srv", Tool: "schema", Location: "inputSchema.anyOf", Message: "root anyOf without object type", Source: "/repo/mcp.json", Line: 3},
 			{RuleID: "MCPX018", Rule: "missing-tool-annotations", Severity: SevInfo, Server: "srv", Tool: "lookup", Location: "annotations", Message: "no annotations", Source: "/repo/mcp.json", Line: 3},
 		},

@@ -259,29 +259,55 @@ func TestDestructiveHintAloneIsNotCommandExecution(t *testing.T) {
 	}
 }
 
-func TestHighRiskNameMessageIsAccurate(t *testing.T) {
-	for _, n := range []string{"run_shell_command", "runTask", "exec", "create_note", "createNote", "delete_file", "deleteFile", "drop_table", "write_file", "writeFile", "update_record", "transfer_funds", "payment", "send_money", "sendMessage", "kill_process", "withdraw"} {
-		f, ok := rulesOf(AnalyzeTool("s", tool(n, "x")))["high-risk-capability"]
+func TestHighRiskNameUsesOriginalVocabulary(t *testing.T) {
+	positive := []string{
+		"run_shell_command", "exec", "execute", "shell", "bash",
+		"powershell", "cmd", "command", "run_script", "eval",
+		"spawn", "sudo", "delete_file", "remove_resource", "rm",
+		"rmdir", "drop_table", "truncate", "destroy", "purge",
+		"wipe", "kill", "terminate", "write_file", "writeFile",
+		"overwrite", "transfer_funds", "payment", "pay",
+		"send_money", "withdraw", "send_email",
+		"dELETE", "DeLeTe", "WRITEfile", "RMdir",
+		"EXECute", "ShElL", "SuDo", "BaSh",
+	}
+	wantMessage := "Tool name suggests it can run commands, delete data, or move money; restrict it with an mcpx policy"
+	for _, name := range positive {
+		f, ok := rulesOf(AnalyzeTool("s", tool(name, "x")))["high-risk-capability"]
 		if !ok {
-			t.Errorf("%s not flagged", n)
+			t.Errorf("%s not flagged as MCPX012", name)
 			continue
 		}
-		if !strings.Contains(f.Message, "perform a high-risk operation") {
-			t.Errorf("%s: message %q", n, f.Message)
+		if f.Message != wantMessage {
+			t.Errorf("%s: message = %q, want %q", name, f.Message, wantMessage)
 		}
 	}
 
-	// A name match wins even when the hint is also set.
+	negative := []string{
+		"HTTPDelete", "s3Delete",
+		"read_file", "list_directory", "remember", "executive_summary",
+		"browser_hover", "browser_resize", "browser_navigate_back",
+		"reformat", "payload", "permit", "undeleted",
+		"get_last_run", "dry_run", "getRunStatus",
+		"get_update_status", "last_update", "listCreateOptions",
+		"runTask", "create_note", "createNote", "update_record", "sendMessage",
+	}
+	for _, name := range negative {
+		if _, ok := rulesOf(AnalyzeTool("s", tool(name, "x")))["high-risk-capability"]; ok {
+			t.Errorf("%s wrongly flagged by MCPX012", name)
+		}
+	}
+}
+
+func TestHighRiskNameTakesPrecedenceOverDestructiveHint(t *testing.T) {
 	raw := json.RawMessage(`{"name":"delete_file","annotations":{"destructiveHint":true}}`)
-	if f := rulesOf(AnalyzeTool("s", raw))["high-risk-capability"]; !strings.Contains(f.Message, "Tool name suggests") {
-		t.Errorf("message = %q", f.Message)
+	f, ok := rulesOf(AnalyzeTool("s", raw))["high-risk-capability"]
+	if !ok {
+		t.Fatal("high-risk tool name was not reported")
 	}
-
-	// Generic words that are not capabilities.
-	for _, n := range []string{"browser_hover", "browser_resize", "browser_navigate_back", "reformat", "payload", "permit", "undeleted"} {
-		if _, ok := rulesOf(AnalyzeTool("s", tool(n, "x")))["high-risk-capability"]; ok {
-			t.Errorf("%s wrongly flagged", n)
-		}
+	want := "Tool name suggests it can run commands, delete data, or move money; restrict it with an mcpx policy"
+	if f.Message != want {
+		t.Errorf("message = %q, want %q", f.Message, want)
 	}
 }
 
@@ -292,20 +318,98 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		readOnly    any
 		want        bool
 	}{
+		// Empty segments from leading separators.
+		{name: "_delete_file", description: "Delete a file", readOnly: true, want: true},
+		{name: "__delete", description: "Delete a record", readOnly: true, want: true},
 		{name: "delete_file", description: "Delete a record", readOnly: true, want: true},
+		// Uppercase-run positive cases.
+		{name: "WRITEfile", description: "Write a file", readOnly: true, want: true},
+		{name: "RMdir", description: "Remove directory", readOnly: true, want: true},
+		{name: "RMDir", description: "Remove directory", readOnly: true, want: true},
+		// Separator, camelCase, PascalCase, and unusual casing positive cases.
 		{name: "deleteFile", description: "Delete a record", readOnly: true, want: true},
+		{name: "DeleteFile", description: "Delete a record", readOnly: true, want: true},
+		{name: "DELETEFile", description: "Delete a record", readOnly: true, want: true},
+		{name: "DELETEfile", description: "Delete a record", readOnly: true, want: true},
 		{name: "remove-resource", description: "Remove a resource", readOnly: true, want: true},
 		{name: "removeResource", description: "Remove a resource", readOnly: true, want: true},
 		{name: "create_note", description: "Create a note", readOnly: true, want: true},
 		{name: "createNote", description: "Create a note", readOnly: true, want: true},
-		{name: "lookup_record", description: "Create a new note", readOnly: true, want: true},
+		{name: "create.note", description: "Create a note", readOnly: true, want: true},
+		{name: "update_record", description: "Update a record", readOnly: true, want: true},
+		{name: "updateRecord", description: "Update a record", readOnly: true, want: true},
+		{name: "write_file", description: "Write a file", readOnly: true, want: true},
+		{name: "writeFile", description: "Write a file", readOnly: true, want: true},
+		{name: "send_email", description: "Send email", readOnly: true, want: true},
+		{name: "sendMessage", description: "Send message", readOnly: true, want: true},
+		{name: "sendMoney", description: "Send money", readOnly: true, want: true},
+		{name: "run_shell_command", description: "Run shell command", readOnly: true, want: true},
 		{name: "runTask", description: "Runs a task", readOnly: true, want: true},
-		{name: "lookup_record", description: "Delete the selected record", readOnly: true, want: true},
-		{name: "lookup_record", description: "Run command to update the remote object", readOnly: true, want: true},
-		{name: "lookup_record", description: "Send the report by email", readOnly: true, want: true},
-		{name: "lookup_record", description: "undeleted records are included", readOnly: true, want: false},
+		{name: "runScript", description: "Run script", readOnly: true, want: true},
+		{name: "runCommand", description: "Run command", readOnly: true, want: true},
+		{name: "drop_table", description: "Drop table", readOnly: true, want: true},
+		{name: "transfer_funds", description: "Transfer funds", readOnly: true, want: true},
+		{name: "exec", description: "Execute", readOnly: true, want: true},
+		{name: "execute", description: "Execute", readOnly: true, want: true},
+		{name: "sudo", description: "Sudo", readOnly: true, want: true},
+		{name: "kill_process", description: "Kill process", readOnly: true, want: true},
+		{name: "overwrite_config", description: "Overwrite config", readOnly: true, want: true},
+		{name: "purge_cache", description: "Purge cache", readOnly: true, want: true},
+		{name: "truncate_table", description: "Truncate table", readOnly: true, want: true},
+		{name: "destroy_env", description: "Destroy env", readOnly: true, want: true},
+		{name: "wipe_disk", description: "Wipe disk", readOnly: true, want: true},
+		{name: "terminate_job", description: "Terminate job", readOnly: true, want: true},
+		{name: "pay_invoice", description: "Pay invoice", readOnly: true, want: true},
+		{name: "withdraw_funds", description: "Withdraw funds", readOnly: true, want: true},
+		{name: "rm", description: "Remove", readOnly: true, want: true},
+		{name: "rmdir", description: "Remove dir", readOnly: true, want: true},
+		{name: "dELETE", description: "Delete", readOnly: true, want: true},
+		{name: "DeLeTe", description: "Delete", readOnly: true, want: true},
+		{name: "dELETE_file", description: "Delete", readOnly: true, want: true},
+		{name: "EXECute", description: "Execute", readOnly: true, want: true},
+		{name: "ShElL", description: "Shell", readOnly: true, want: true},
+		{name: "SuDo", description: "Sudo", readOnly: true, want: true},
+		{name: "BaSh", description: "Bash", readOnly: true, want: true},
+		{name: "RUNcommand", description: "Run command", readOnly: true, want: true},
+		{name: "RUNscript", description: "Run script", readOnly: true, want: true},
+		{name: "SENDemail", description: "Send email", readOnly: true, want: true},
+		{name: "SENDmoney", description: "Send money", readOnly: true, want: true},
+		// Uppercase-run negative cases.
+		{name: "Rdir", description: "List directory", readOnly: true, want: false},
+		{name: "IOwrite", description: "IO metric", readOnly: true, want: false},
+		{name: "HTTPDelete", description: "HTTP helper", readOnly: true, want: false},
+		// Mandatory PR #371 negative cases.
+		{name: "get_run_status", description: "Get run status", readOnly: true, want: false},
+		{name: "list_send_queue", description: "List send queue", readOnly: true, want: false},
+		{name: "runbook_lookup", description: "Lookup runbook", readOnly: true, want: false},
+		{name: "execution_history", description: "Execution history", readOnly: true, want: false},
+		// Read/status/vendor prefixes and substring non-matches.
+		{name: "get_last_run", description: "Get last run", readOnly: true, want: false},
+		{name: "dry_run", description: "Dry run", readOnly: true, want: false},
+		{name: "getRunStatus", description: "Get run status", readOnly: true, want: false},
+		{name: "get_update_status", description: "Get update status", readOnly: true, want: false},
+		{name: "last_update", description: "Last update", readOnly: true, want: false},
+		{name: "listCreateOptions", description: "List create options", readOnly: true, want: false},
+		{name: "get_payment_status", description: "Get payment status", readOnly: true, want: false},
+		{name: "describe_command", description: "Describe command", readOnly: true, want: false},
+		{name: "check_delete_policy", description: "Check delete policy", readOnly: true, want: false},
+		{name: "s3Delete", description: "Prefixed helper", readOnly: true, want: false},
+		{name: "github_delete_repo", description: "Prefixed helper", readOnly: true, want: false},
+		{name: "undeleted", description: "List undeleted records", readOnly: true, want: false},
+		{name: "executive_summary", description: "Executive summary", readOnly: true, want: false},
+		{name: "reformat", description: "Reformat display", readOnly: true, want: false},
+		{name: "payload", description: "Inspect payload", readOnly: true, want: false},
+		{name: "permit", description: "Check permit", readOnly: true, want: false},
+		{name: "remember", description: "Recall item", readOnly: true, want: false},
+		{name: "updater", description: "Check updater version", readOnly: true, want: false},
+		{name: "created", description: "Return creation time", readOnly: true, want: false},
+		{name: "read_file", description: "Read a file", readOnly: true, want: false},
+		{name: "list_directory", description: "List directory", readOnly: true, want: false},
 		{name: "query", description: "Run a read-only SQL query against the connected PostgreSQL database.", readOnly: true, want: false},
 		{name: "browser_hover", description: "Move the pointer over an element", readOnly: true, want: false},
+		{name: "___", description: "Separators only", readOnly: true, want: false},
+		{name: "", description: "Empty name", readOnly: true, want: false},
+		// Non-true readOnlyHint values must not trigger MCPX016.
 		{name: "delete_file", description: "Delete a record", readOnly: false, want: false},
 		{name: "delete_file", description: "Delete a record", readOnly: nil, want: false},
 	}
@@ -331,6 +435,177 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 	}
 }
 
+func TestReadOnlyHintIgnoresDescription(t *testing.T) {
+	descriptions := []string{
+		"Deletes the record",
+		"Creates a note",
+		"Updates the row",
+		"Sends an email",
+		"Writes to disk",
+		"Run delete on the table",
+		"Run command to update the remote object",
+		"Get the last update time.",
+		"List items. This tool does not delete or modify data.",
+		"Fetches the payment status.",
+		"Returns the shell type.",
+	}
+
+	for _, desc := range descriptions {
+		t.Run(desc, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{
+				"name":        "lookup_record",
+				"description": desc,
+				"annotations": map[string]any{"title": "Lookup", "readOnlyHint": true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, got := rulesOf(AnalyzeTool("srv", raw))["read-only-hint-mismatch"]; got {
+				t.Errorf("MCPX016 should inspect only tool name, not description %q", desc)
+			}
+		})
+	}
+}
+
+func TestToolAnnotationBooleanKeysAreExact(t *testing.T) {
+	cases := []struct {
+		name                   string
+		raw                    string
+		wantReadOnlyMismatch   bool
+		wantHighRiskCapability bool
+		wantMissingAnnotations bool
+	}{
+		{"exact read-only key before case collision", `{"name":"delete_file","description":"Delete.","annotations":{"readOnlyHint":true,"readonlyHint":false}}`, true, true, false},
+		{"exact read-only key after case collision", `{"name":"delete_file","description":"Delete.","annotations":{"readonlyHint":false,"readOnlyHint":true}}`, true, true, false},
+		{"wrong-case read-only key ignored", `{"name":"delete_file","description":"Delete.","annotations":{"ReadOnlyHint":true}}`, false, true, true},
+		{"lowercase read-only key ignored", `{"name":"delete_file","description":"Delete.","annotations":{"readonlyHint":true}}`, false, true, true},
+		{"null read-only key ignored", `{"name":"delete_file","description":"Delete.","annotations":{"readOnlyHint":null}}`, false, true, true},
+		{"wrong-type read-only key ignored", `{"name":"delete_file","description":"Delete.","annotations":{"readOnlyHint":"true"}}`, false, true, true},
+		{"exact destructive key before case collision", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructiveHint":true,"destructivehint":false}}`, false, true, false},
+		{"exact destructive key after case collision", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructivehint":false,"destructiveHint":true}}`, false, true, false},
+		{"wrong-case destructive key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DestructiveHint":true}}`, false, false, true},
+		{"wrong-case title key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"Title":"Lookup"}}`, false, false, true},
+		{"wrong-case idempotent key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"IdempotentHint":true}}`, false, false, true},
+		{"wrong-case openWorld key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"OpenWorldHint":true}}`, false, false, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rulesOf(AnalyzeTool("srv", json.RawMessage(tc.raw)))
+			_, readOnlyMismatch := got["read-only-hint-mismatch"]
+			_, highRiskCapability := got["high-risk-capability"]
+			_, missingAnnotations := got["missing-tool-annotations"]
+			if readOnlyMismatch != tc.wantReadOnlyMismatch {
+				t.Errorf("read-only mismatch = %t, want %t", readOnlyMismatch, tc.wantReadOnlyMismatch)
+			}
+			if highRiskCapability != tc.wantHighRiskCapability {
+				t.Errorf("high-risk capability = %t, want %t", highRiskCapability, tc.wantHighRiskCapability)
+			}
+			if missingAnnotations != tc.wantMissingAnnotations {
+				t.Errorf("missing annotations = %t, want %t", missingAnnotations, tc.wantMissingAnnotations)
+			}
+		})
+	}
+}
+
+func TestTopLevelJSONKeyCollisions(t *testing.T) {
+	longDesc := strings.Repeat("a", maxDescription+1)
+
+	t.Run("annotations vs ANNOTATIONS", func(t *testing.T) {
+		cases := []struct {
+			name                 string
+			raw                  string
+			wantReadOnlyMismatch bool
+			wantMissing          bool
+		}{
+			{"annotations before ANNOTATIONS", `{"name":"delete_file","annotations":{"readOnlyHint":true},"ANNOTATIONS":{"readOnlyHint":false}}`, true, false},
+			{"ANNOTATIONS before annotations", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":false},"annotations":{"readOnlyHint":true}}`, true, false},
+			{"annotations false before ANNOTATIONS true", `{"name":"delete_file","annotations":{"readOnlyHint":false},"ANNOTATIONS":{"readOnlyHint":true}}`, false, false},
+			{"ANNOTATIONS true before annotations false", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, false, false},
+			{"ANNOTATIONS only ignored", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true}}`, false, true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := rulesOf(AnalyzeTool("srv", json.RawMessage(tc.raw)))
+				_, ro := got["read-only-hint-mismatch"]
+				_, missing := got["missing-tool-annotations"]
+				if ro != tc.wantReadOnlyMismatch {
+					t.Errorf("read-only-hint-mismatch = %t, want %t", ro, tc.wantReadOnlyMismatch)
+				}
+				if missing != tc.wantMissing {
+					t.Errorf("missing-tool-annotations = %t, want %t", missing, tc.wantMissing)
+				}
+			})
+		}
+	})
+
+	t.Run("inputSchema vs INPUTSCHEMA", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			raw         string
+			wantInvalid bool
+		}{
+			{"inputSchema invalid before INPUTSCHEMA valid", `{"name":"schema_tool","annotations":{"title":"S"},"inputSchema":{"anyOf":[{"type":"object"}]},"INPUTSCHEMA":{"type":"object"}}`, true},
+			{"INPUTSCHEMA valid before inputSchema invalid", `{"name":"schema_tool","annotations":{"title":"S"},"INPUTSCHEMA":{"type":"object"},"inputSchema":{"anyOf":[{"type":"object"}]}}`, true},
+			{"inputSchema valid before INPUTSCHEMA invalid", `{"name":"schema_tool","annotations":{"title":"S"},"inputSchema":{"type":"object"},"INPUTSCHEMA":{"anyOf":[{"type":"object"}]}}`, false},
+			{"INPUTSCHEMA invalid before inputSchema valid", `{"name":"schema_tool","annotations":{"title":"S"},"INPUTSCHEMA":{"anyOf":[{"type":"object"}]},"inputSchema":{"type":"object"}}`, false},
+			{"INPUTSCHEMA only ignored", `{"name":"schema_tool","annotations":{"title":"S"},"INPUTSCHEMA":{"anyOf":[{"type":"object"}]}}`, false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, got := rulesOf(AnalyzeTool("srv", json.RawMessage(tc.raw)))["invalid-input-schema-root"]
+				if got != tc.wantInvalid {
+					t.Errorf("invalid-input-schema-root = %t, want %t", got, tc.wantInvalid)
+				}
+			})
+		}
+	})
+
+	t.Run("description vs DESCRIPTION", func(t *testing.T) {
+		cases := []struct {
+			name          string
+			raw           string
+			wantOversized bool
+		}{
+			{"description oversized before DESCRIPTION short", `{"name":"t","annotations":{"title":"T"},"description":"` + longDesc + `","DESCRIPTION":"short"}`, true},
+			{"DESCRIPTION short before description oversized", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"short","description":"` + longDesc + `"}`, true},
+			{"description short before DESCRIPTION oversized", `{"name":"t","annotations":{"title":"T"},"description":"short","DESCRIPTION":"` + longDesc + `"}`, false},
+			{"DESCRIPTION oversized before description short", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"` + longDesc + `","description":"short"}`, false},
+			{"DESCRIPTION only ignored", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"` + longDesc + `"}`, false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, got := rulesOf(AnalyzeTool("srv", json.RawMessage(tc.raw)))["oversized-description"]
+				if got != tc.wantOversized {
+					t.Errorf("oversized-description = %t, want %t", got, tc.wantOversized)
+				}
+			})
+		}
+	})
+}
+
+func TestIdempotentHintIsValidAnnotation(t *testing.T) {
+	raw := json.RawMessage(`{"name":"lookup","annotations":{"idempotentHint":true}}`)
+	if _, ok := rulesOf(AnalyzeTool("srv", raw))["missing-tool-annotations"]; ok {
+		t.Fatal("idempotentHint should count as a valid standard annotation")
+	}
+	bad := json.RawMessage(`{"name":"lookup","annotations":{"idempotentHint":"true"}}`)
+	if _, ok := rulesOf(AnalyzeTool("srv", bad))["missing-tool-annotations"]; !ok {
+		t.Fatal("non-boolean idempotentHint should not count as a valid standard annotation")
+	}
+}
+
+func TestOpenWorldHintIsValidAnnotation(t *testing.T) {
+	raw := json.RawMessage(`{"name":"lookup","annotations":{"openWorldHint":true}}`)
+	if _, ok := rulesOf(AnalyzeTool("srv", raw))["missing-tool-annotations"]; ok {
+		t.Fatal("openWorldHint should count as a valid standard annotation")
+	}
+	bad := json.RawMessage(`{"name":"lookup","annotations":{"openWorldHint":"true"}}`)
+	if _, ok := rulesOf(AnalyzeTool("srv", bad))["missing-tool-annotations"]; !ok {
+		t.Fatal("non-boolean openWorldHint should not count as a valid standard annotation")
+	}
+}
+
 func TestInvalidInputSchemaRoot(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -340,6 +615,9 @@ func TestInvalidInputSchemaRoot(t *testing.T) {
 		{"root anyOf without type", `{"anyOf":[{"type":"object"}]}`, true},
 		{"root oneOf without type", `{"oneOf":[{"type":"object"}]}`, true},
 		{"root anyOf with wrong type", `{"type":"string","anyOf":[{"type":"object"}]}`, true},
+		{"root anyOf with wrong-case Type object", `{"Type":"object","anyOf":[{"type":"object"}]}`, true},
+		{"root wrong-case AnyOf ignored", `{"AnyOf":[{"type":"object"}]}`, false},
+		{"root wrong-case OneOf ignored", `{"OneOf":[{"type":"object"}]}`, false},
 		{"root anyOf with object type", `{"type":"object","anyOf":[{"required":["id"]}]}`, false},
 		{"root oneOf with object type", `{"type":"object","oneOf":[{"required":["id"]}]}`, false},
 		{"nested anyOf with object root", `{"type":"object","properties":{"id":{"anyOf":[{"type":"string"}]}}}`, false},

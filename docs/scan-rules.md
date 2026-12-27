@@ -142,11 +142,10 @@ read it in full once. This is a low finding and does not fail the default gate.
 
 ## MCPX012 high-risk-capability
 
-The tool's name says it can run commands, change data, send messages or move money (names
-such as `exec`, `shell`, `create_note`, `createNote`, `delete_file`, `deleteFile`, `drop_table`,
-`write_file`, `update_record`, `run_task`, `transfer` or `send_email`), or the
-server marks it with the `destructiveHint` annotation. Risky operation names
-are matched as complete words, including camelCase boundaries. The two cases have different messages. Some
+The tool's name says it can execute code, delete data or move money (names
+such as `exec`, `shell`, `delete_file`, `drop_table`, `write_file`,
+`transfer`, `send_email`), or the server marks it with the
+`destructiveHint` annotation. The two cases have different messages. Some
 servers (Playwright MCP, for one) set `destructiveHint` on every tool that
 is not read-only, including `browser_hover` and `browser_resize`, so treat
 that hint as the server's claim rather than proof of a dangerous capability.
@@ -219,22 +218,29 @@ HTTP, reach it over a tunnel or VPN, or use loopback where appropriate.
 
 ## MCPX016 read-only-hint-mismatch
 
-The tool declares `annotations.readOnlyHint: true`, but its name or description
-contains wording associated with state-changing operations, such as `create`,
-`delete`, `remove`, `drop`, `write`, `update` or `send`. The rule reuses the
-MCPX012 risky-operation vocabulary and recognizes both separated names such as
-`delete_file` and camelCase names such as `deleteFile`. A standalone `run` is
-considered a signal in a tool name (for example, `runTask`), but not by itself
-in natural-language descriptions: this avoids flagging benign text such as
-`Run a read-only SQL query`. More specific wording such as `run a shell command`
-still matches through `shell` and `command`. It matches complete words, not
-substrings such as `undeleted`.
+The tool declares `annotations.readOnlyHint: true` (matched by its exact
+case-sensitive JSON key), but its tool name begins with a state-changing
+operation such as `create`, `delete`, `remove`, `drop`, `write`, `update`,
+`send`, `run`, `exec`, `execute`, `transfer` or `pay`. Only the tool name is
+checked, not its description.
+
+The check inspects the first non-empty alphanumeric segment of the tool name
+(skipping empty segments from leading separators such as `_delete_file` or
+`__delete`) and matches complete leading operation tokens by exact
+case-insensitive equality across separator boundaries (`delete_file`,
+`remove-resource`, `create.note`), camelCase and PascalCase boundaries
+(`deleteFile`, `createNote`, `runTask`), and unusual casing (`dELETE`,
+`WRITEfile`, `RMdir`, `RMDir`, `EXECute`). It does not match substrings
+(`undeleted`, `executive_summary`, `runbook_lookup`, `execution_history`) or
+names whose leading segment is a read, status or namespace prefix
+(`get_last_run`, `get_run_status`, `dry_run`, `getRunStatus`,
+`get_update_status`, `last_update`, `listCreateOptions`, `list_send_queue`,
+`Rdir`, `IOwrite`, `HTTPDelete`, `s3Delete`).
 
 MCP annotations are hints, not guarantees about a tool's behavior. Treat this
 as an inconsistency to review against the implementation; it is not proof that
 the tool changes state. Confirm the behavior with the server author and correct
-the annotation or tool description. Do not rely on the hint alone for access
-control.
+the annotation or tool name. Do not rely on the hint alone for access control.
 
 ## MCPX017 invalid-input-schema-root
 
