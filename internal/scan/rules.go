@@ -308,7 +308,7 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	var rawFields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &rawFields)
 
-	descriptionRunes, destructiveHint := inspectTopLevelRuleFields(raw)
+	descriptionRunes, destructiveHint, readOnlyHint := inspectTopLevelRuleFields(raw)
 	if descriptionRunes > maxDescription {
 		out = append(out, newFinding(rule("oversized-description"), server, name, "description",
 			fmt.Sprintf("Description is %d characters long (typical tools use under 1,000)", descriptionRunes), ""))
@@ -322,12 +322,7 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 			"Tool has no valid non-empty annotations object; clients receive no optional behavior hints", ""))
 	}
 
-	var annotationFields map[string]json.RawMessage
-	if json.Unmarshal(rawAnnotations, &annotationFields) != nil {
-		annotationFields = nil
-	}
-	readOnlyHint, readOnlyHintValid := annotationBool(annotationFields, "readOnlyHint")
-	if readOnlyHintValid && readOnlyHint && hasReadOnlyMismatchName(name) {
+	if readOnlyHint && hasReadOnlyMismatchName(name) {
 		out = append(out, newFinding(rule("read-only-hint-mismatch"), server, name, "annotations.readOnlyHint",
 			"Tool declares readOnlyHint: true, but its name suggests a state-changing operation; review the implementation because annotations are hints, not proof of behavior", ""))
 	}
@@ -352,24 +347,26 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 }
 
 // inspectTopLevelRuleFields token-walks the original tool object so duplicate
-// top-level keys are not discarded by decoding into a map. MCPX011 and MCPX012
-// are raising checks: any matching key occurrence may add a finding, and a
-// later duplicate or case variant must never suppress an earlier occurrence.
+// top-level keys are not discarded by decoding into a map. MCPX011, MCPX012,
+// and MCPX016 are raising checks: any applicable key occurrence may add a
+// finding, and a later duplicate must never suppress an earlier occurrence.
 // Matching is case-insensitive for the top-level description and annotations
-// keys. MCPX016 and MCPX018 deliberately keep their exact-key map lookups.
-func inspectTopLevelRuleFields(raw json.RawMessage) (int, bool) {
+// keys for MCPX011/MCPX012. MCPX016 keeps exact-key semantics; MCPX018 keeps
+// its last-wins exact-key map lookup.
+func inspectTopLevelRuleFields(raw json.RawMessage) (int, bool, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
 	if err != nil {
-		return 0, false
+		return 0, false, false
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok || delim != '{' {
-		return 0, false
+		return 0, false, false
 	}
 
 	maxDescriptionRunes := 0
 	hasDestructiveHint := false
+	hasReadOnlyHint := false
 	for dec.More() {
 		keyToken, err := dec.Token()
 		if err != nil {
@@ -396,9 +393,12 @@ func inspectTopLevelRuleFields(raw json.RawMessage) (int, bool) {
 			if hasAnyDestructiveHint(value) {
 				hasDestructiveHint = true
 			}
+			if key == "annotations" && hasAnyReadOnlyHint(value) {
+				hasReadOnlyHint = true
+			}
 		}
 	}
-	return maxDescriptionRunes, hasDestructiveHint
+	return maxDescriptionRunes, hasDestructiveHint, hasReadOnlyHint
 }
 
 // hasAnyDestructiveHint token-walks one annotations object and accepts a true
@@ -440,18 +440,42 @@ func hasAnyDestructiveHint(raw json.RawMessage) bool {
 	return false
 }
 
-// annotationBool reads a standard boolean annotation by its exact JSON key.
-// A null or incorrectly typed value is not a valid hint.
-func annotationBool(annotations map[string]json.RawMessage, key string) (bool, bool) {
-	raw, ok := annotations[key]
-	if !ok {
-		return false, false
+// hasAnyReadOnlyHint token-walks one exact-key annotations object and accepts
+// an exact readOnlyHint key with the boolean value true. This lets MCPX016
+// inspect every duplicate top-level annotations object without weakening its
+// exact-case annotation-key contract or allowing a later value to suppress it.
+func hasAnyReadOnlyHint(raw json.RawMessage) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
 	}
-	var value *bool
-	if json.Unmarshal(raw, &value) != nil || value == nil {
-		return false, false
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return false
 	}
-	return *value, true
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return false
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return false
+		}
+		if key != "readOnlyHint" {
+			continue
+		}
+		var hint *bool
+		if json.Unmarshal(value, &hint) == nil && hint != nil && *hint {
+			return true
+		}
+	}
+	return false
 }
 
 // hasValidToolAnnotations reports whether the annotations object contains at

@@ -510,6 +510,7 @@ func TestToolAnnotationBooleanKeysAreRuleSpecific(t *testing.T) {
 		{"wrong-case destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DestructiveHint":true}}`, false, true, true},
 		{"lowercase destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructivehint":true}}`, false, true, true},
 		{"uppercase destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DESTRUCTIVEHINT":true}}`, false, true, true},
+		{"prefixed destructive key does not trigger MCPX012", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"xdestructiveHint":true}}`, false, false, true},
 		{"duplicate exact destructive keys cannot suppress an earlier true value", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructiveHint":true,"destructiveHint":false}}`, false, true, false},
 		{"wrong-case title key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"Title":"Lookup"}}`, false, false, true},
 		{"wrong-case idempotent key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"IdempotentHint":true}}`, false, false, true},
@@ -566,6 +567,9 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 		}{
 			{"annotations before ANNOTATIONS", `{"name":"delete_file","annotations":{"readOnlyHint":true},"ANNOTATIONS":{"readOnlyHint":false}}`, true, false},
 			{"ANNOTATIONS before annotations", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":false},"annotations":{"readOnlyHint":true}}`, true, false},
+			{"duplicate exact annotations with later empty object still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":{}}`, true, true},
+			{"duplicate exact annotations with later null still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":null}`, true, true},
+			{"duplicate exact annotations with later false still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, true, false},
 			{"annotations false before ANNOTATIONS true", `{"name":"delete_file","annotations":{"readOnlyHint":false},"ANNOTATIONS":{"readOnlyHint":true}}`, false, false},
 			{"ANNOTATIONS true before annotations false", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, false, false},
 			{"ANNOTATIONS only ignored for MCPX016 and MCPX018", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true}}`, false, true},

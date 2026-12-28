@@ -81,9 +81,7 @@ Rule pages
   exfiltration           https://rohitgollarahalli.github.io/mcpx/rules/MCPX004/
   tool-shadowing         https://rohitgollarahalli.github.io/mcpx/rules/MCPX005/
   name-collision         https://rohitgollarahalli.github.io/mcpx/rules/MCPX009/
-  high-risk-capability    https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/
-  read-only-hint-mismatch https://rohitgollarahalli.github.io/mcpx/rules/MCPX016/
-  invalid-input-schema-root https://rohitgollarahalli.github.io/mcpx/rules/MCPX017/
+  high-risk-capability   https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/
   missing-tool-annotations https://rohitgollarahalli.github.io/mcpx/rules/MCPX018/
 
 Summary  2 servers, 7 tools inspected — 1 critical, 4 high, 2 medium, 3 info
