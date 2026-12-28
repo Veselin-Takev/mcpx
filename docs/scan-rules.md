@@ -219,23 +219,27 @@ HTTP, reach it over a tunnel or VPN, or use loopback where appropriate.
 ## MCPX016 read-only-hint-mismatch
 
 The tool declares `annotations.readOnlyHint: true` (matched by its exact
-case-sensitive JSON key), but its tool name begins with a state-changing
-operation such as `create`, `delete`, `remove`, `drop`, `write`, `update`,
-`send`, `run`, `exec`, `execute`, `transfer` or `pay`. Only the tool name is
-checked, not its description.
+case-sensitive JSON key), but its tool name begins with a state-changing verb
+such as `create`, `delete`, `remove`, `drop`, `write`, `update`, `send`, `run`,
+`exec`, `execute`, `transfer` or `pay`. Only the tool name is checked, not its
+description, and MCPX016 uses a separate verb-only operation set (excluding
+nouns such as `shell`, `bash`, `powershell`, `cmd`, `command` and `payment`).
 
-The check inspects the first non-empty alphanumeric segment of the tool name
-(skipping empty segments from leading separators such as `_delete_file` or
-`__delete`) and matches complete leading operation tokens by exact
-case-insensitive equality across separator boundaries (`delete_file`,
-`remove-resource`, `create.note`), camelCase and PascalCase boundaries
-(`deleteFile`, `createNote`, `runTask`), and unusual casing (`dELETE`,
-`WRITEfile`, `RMdir`, `RMDir`, `EXECute`). It does not match substrings
-(`undeleted`, `executive_summary`, `runbook_lookup`, `execution_history`) or
-names whose leading segment is a read, status or namespace prefix
-(`get_last_run`, `get_run_status`, `dry_run`, `getRunStatus`,
+The check inspects the first non-empty letter segment of the tool name
+(skipping empty segments from leading separators and digits such as
+`_delete_file`, `__delete`, `123delete` or `delete2file`) and matches complete
+leading verb tokens by exact case-insensitive equality across separator
+boundaries (`delete_file`, `remove-resource`, `create.note`), camelCase and
+PascalCase boundaries (`deleteFile`, `createNote`, `runTask`), and unusual
+casing (`dELETE`, `WRITEfile`, `RMdir`, `RMDir`, `EXECute`). It does not match
+noun-led names (`payment_status`, `paymentHistory`, `command_history`,
+`shell_info`), substrings (`undeleted`, `executive_summary`, `runbook_lookup`,
+`execution_history`), or names whose leading segment is a read, status or
+namespace prefix (`get_last_run`, `get_run_status`, `dry_run`, `getRunStatus`,
 `get_update_status`, `last_update`, `listCreateOptions`, `list_send_queue`,
-`Rdir`, `IOwrite`, `HTTPDelete`, `s3Delete`).
+`Rdir`, `IOwrite`, `HTTPDelete`, `s3Delete`, `v2_delete`). Because matching is
+intentionally based on the leading verb token, names such as `run_status`,
+`update_status` and `create_time` are known positive cases.
 
 MCP annotations are hints, not guarantees about a tool's behavior. Treat this
 as an inconsistency to review against the implementation; it is not proof that

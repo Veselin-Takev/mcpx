@@ -318,10 +318,17 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		readOnly    any
 		want        bool
 	}{
-		// Empty segments from leading separators.
+		// Empty segments from leading separators and digits.
 		{name: "_delete_file", description: "Delete a file", readOnly: true, want: true},
 		{name: "__delete", description: "Delete a record", readOnly: true, want: true},
 		{name: "delete_file", description: "Delete a record", readOnly: true, want: true},
+		{name: "123delete", description: "Delete a record", readOnly: true, want: true},
+		{name: "delete2file", description: "Delete a file", readOnly: true, want: true},
+		{name: "123_delete_file", description: "Delete a file", readOnly: true, want: true},
+		// Intentional first-word verb-matching known positives.
+		{name: "run_status", description: "Check run status", readOnly: true, want: true},
+		{name: "update_status", description: "Check update status", readOnly: true, want: true},
+		{name: "create_time", description: "Return creation time", readOnly: true, want: true},
 		// Uppercase-run positive cases.
 		{name: "WRITEfile", description: "Write a file", readOnly: true, want: true},
 		{name: "RMdir", description: "Remove directory", readOnly: true, want: true},
@@ -367,13 +374,20 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		{name: "DeLeTe", description: "Delete", readOnly: true, want: true},
 		{name: "dELETE_file", description: "Delete", readOnly: true, want: true},
 		{name: "EXECute", description: "Execute", readOnly: true, want: true},
-		{name: "ShElL", description: "Shell", readOnly: true, want: true},
 		{name: "SuDo", description: "Sudo", readOnly: true, want: true},
-		{name: "BaSh", description: "Bash", readOnly: true, want: true},
 		{name: "RUNcommand", description: "Run command", readOnly: true, want: true},
 		{name: "RUNscript", description: "Run script", readOnly: true, want: true},
 		{name: "SENDemail", description: "Send email", readOnly: true, want: true},
 		{name: "SENDmoney", description: "Send money", readOnly: true, want: true},
+		// Noun-led negative cases (MCPX016 uses a verb-only set).
+		{name: "payment_status", description: "Check payment status", readOnly: true, want: false},
+		{name: "paymentHistory", description: "List payment history", readOnly: true, want: false},
+		{name: "command_history", description: "List command history", readOnly: true, want: false},
+		{name: "shell_info", description: "Show shell info", readOnly: true, want: false},
+		{name: "ShElL", description: "Shell", readOnly: true, want: false},
+		{name: "BaSh", description: "Bash", readOnly: true, want: false},
+		{name: "powershell_version", description: "Show PowerShell version", readOnly: true, want: false},
+		{name: "cmd_help", description: "Show command help", readOnly: true, want: false},
 		// Uppercase-run negative cases.
 		{name: "Rdir", description: "List directory", readOnly: true, want: false},
 		{name: "IOwrite", description: "IO metric", readOnly: true, want: false},
@@ -383,6 +397,10 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		{name: "list_send_queue", description: "List send queue", readOnly: true, want: false},
 		{name: "runbook_lookup", description: "Lookup runbook", readOnly: true, want: false},
 		{name: "execution_history", description: "Execution history", readOnly: true, want: false},
+		// Digit-separator negative cases.
+		{name: "s3Delete", description: "Prefixed helper", readOnly: true, want: false},
+		{name: "v2_delete", description: "Prefixed helper", readOnly: true, want: false},
+		{name: "12345", description: "Digits only", readOnly: true, want: false},
 		// Read/status/vendor prefixes and substring non-matches.
 		{name: "get_last_run", description: "Get last run", readOnly: true, want: false},
 		{name: "dry_run", description: "Dry run", readOnly: true, want: false},
@@ -393,7 +411,6 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		{name: "get_payment_status", description: "Get payment status", readOnly: true, want: false},
 		{name: "describe_command", description: "Describe command", readOnly: true, want: false},
 		{name: "check_delete_policy", description: "Check delete policy", readOnly: true, want: false},
-		{name: "s3Delete", description: "Prefixed helper", readOnly: true, want: false},
 		{name: "github_delete_repo", description: "Prefixed helper", readOnly: true, want: false},
 		{name: "undeleted", description: "List undeleted records", readOnly: true, want: false},
 		{name: "executive_summary", description: "Executive summary", readOnly: true, want: false},
@@ -508,10 +525,29 @@ func TestToolAnnotationBooleanKeysAreExact(t *testing.T) {
 	}
 }
 
-func TestTopLevelJSONKeyCollisions(t *testing.T) {
-	longDesc := strings.Repeat("a", maxDescription+1)
+func TestFirstNonEmptySegmentTreatsDigitsAsSeparators(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"123delete", "delete"},
+		{"delete2file", "delete"},
+		{"123_delete_file", "delete"},
+		{"s3Delete", "s"},
+		{"v2_delete", "v"},
+		{"12345", ""},
+	}
+	for _, tc := range cases {
+		if got := firstNonEmptySegment(tc.name); got != tc.want {
+			t.Errorf("firstNonEmptySegment(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
 
-	t.Run("annotations vs ANNOTATIONS", func(t *testing.T) {
+func TestTopLevelJSONKeyCollisions(t *testing.T) {
+	longDesc := strings.Repeat("a", 4200)
+
+	t.Run("annotations vs ANNOTATIONS (MCPX016 and MCPX018 remain exact-key)", func(t *testing.T) {
 		cases := []struct {
 			name                 string
 			raw                  string
@@ -522,7 +558,7 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 			{"ANNOTATIONS before annotations", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":false},"annotations":{"readOnlyHint":true}}`, true, false},
 			{"annotations false before ANNOTATIONS true", `{"name":"delete_file","annotations":{"readOnlyHint":false},"ANNOTATIONS":{"readOnlyHint":true}}`, false, false},
 			{"ANNOTATIONS true before annotations false", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, false, false},
-			{"ANNOTATIONS only ignored", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true}}`, false, true},
+			{"ANNOTATIONS only ignored for MCPX016 and MCPX018", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true}}`, false, true},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -531,6 +567,35 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 				_, missing := got["missing-tool-annotations"]
 				if ro != tc.wantReadOnlyMismatch {
 					t.Errorf("read-only-hint-mismatch = %t, want %t", ro, tc.wantReadOnlyMismatch)
+				}
+				if missing != tc.wantMissing {
+					t.Errorf("missing-tool-annotations = %t, want %t", missing, tc.wantMissing)
+				}
+			})
+		}
+	})
+
+	t.Run("Annotations case-variant never suppresses MCPX012 destructiveHint", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			raw         string
+			wantHigh    bool
+			wantMissing bool
+		}{
+			{"review example: Annotations only triggers MCPX012 and MCPX018", `{"name":"lookup","Annotations":{"destructiveHint":true}}`, true, true},
+			{"exact false before Annotations true adds MCPX012", `{"name":"lookup","annotations":{"destructiveHint":false},"Annotations":{"destructiveHint":true}}`, true, false},
+			{"Annotations true before exact false adds MCPX012", `{"name":"lookup","Annotations":{"destructiveHint":true},"annotations":{"destructiveHint":false}}`, true, false},
+			{"exact true before Annotations false never suppresses MCPX012", `{"name":"lookup","annotations":{"destructiveHint":true},"Annotations":{"destructiveHint":false}}`, true, false},
+			{"Annotations false before exact true never suppresses MCPX012", `{"name":"lookup","Annotations":{"destructiveHint":false},"annotations":{"destructiveHint":true}}`, true, false},
+			{"exact false and Annotations false stays clean", `{"name":"lookup","annotations":{"destructiveHint":false},"Annotations":{"destructiveHint":false}}`, false, false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := rulesOf(AnalyzeTool("srv", json.RawMessage(tc.raw)))
+				_, high := got["high-risk-capability"]
+				_, missing := got["missing-tool-annotations"]
+				if high != tc.wantHigh {
+					t.Errorf("high-risk-capability = %t, want %t", high, tc.wantHigh)
 				}
 				if missing != tc.wantMissing {
 					t.Errorf("missing-tool-annotations = %t, want %t", missing, tc.wantMissing)
@@ -561,17 +626,18 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("description vs DESCRIPTION", func(t *testing.T) {
+	t.Run("Description case-variant never suppresses MCPX011", func(t *testing.T) {
 		cases := []struct {
 			name          string
 			raw           string
 			wantOversized bool
 		}{
-			{"description oversized before DESCRIPTION short", `{"name":"t","annotations":{"title":"T"},"description":"` + longDesc + `","DESCRIPTION":"short"}`, true},
-			{"DESCRIPTION short before description oversized", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"short","description":"` + longDesc + `"}`, true},
-			{"description short before DESCRIPTION oversized", `{"name":"t","annotations":{"title":"T"},"description":"short","DESCRIPTION":"` + longDesc + `"}`, false},
-			{"DESCRIPTION oversized before description short", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"` + longDesc + `","description":"short"}`, false},
-			{"DESCRIPTION only ignored", `{"name":"t","annotations":{"title":"T"},"DESCRIPTION":"` + longDesc + `"}`, false},
+			{"review example: Description only triggers MCPX011", `{"name":"s","annotations":{"title":"t"},"Description":"` + longDesc + `"}`, true},
+			{"exact description short before Description oversized adds MCPX011", `{"name":"s","annotations":{"title":"t"},"description":"short","Description":"` + longDesc + `"}`, true},
+			{"Description oversized before exact description short adds MCPX011", `{"name":"s","annotations":{"title":"t"},"Description":"` + longDesc + `","description":"short"}`, true},
+			{"exact description oversized before DESCRIPTION short never suppresses MCPX011", `{"name":"s","annotations":{"title":"t"},"description":"` + longDesc + `","DESCRIPTION":"short"}`, true},
+			{"DESCRIPTION short before exact description oversized never suppresses MCPX011", `{"name":"s","annotations":{"title":"t"},"DESCRIPTION":"short","description":"` + longDesc + `"}`, true},
+			{"exact description short and Description short stays clean", `{"name":"s","annotations":{"title":"t"},"description":"short","Description":"short"}`, false},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -608,21 +674,25 @@ func TestOpenWorldHintIsValidAnnotation(t *testing.T) {
 
 func TestInvalidInputSchemaRoot(t *testing.T) {
 	cases := []struct {
-		name   string
-		schema string
-		want   bool
+		name    string
+		schema  string
+		want    bool
+		wantLoc string
 	}{
-		{"root anyOf without type", `{"anyOf":[{"type":"object"}]}`, true},
-		{"root oneOf without type", `{"oneOf":[{"type":"object"}]}`, true},
-		{"root anyOf with wrong type", `{"type":"string","anyOf":[{"type":"object"}]}`, true},
-		{"root anyOf with wrong-case Type object", `{"Type":"object","anyOf":[{"type":"object"}]}`, true},
-		{"root wrong-case AnyOf ignored", `{"AnyOf":[{"type":"object"}]}`, false},
-		{"root wrong-case OneOf ignored", `{"OneOf":[{"type":"object"}]}`, false},
-		{"root anyOf with object type", `{"type":"object","anyOf":[{"required":["id"]}]}`, false},
-		{"root oneOf with object type", `{"type":"object","oneOf":[{"required":["id"]}]}`, false},
-		{"nested anyOf with object root", `{"type":"object","properties":{"id":{"anyOf":[{"type":"string"}]}}}`, false},
-		{"root allOf", `{"allOf":[{"type":"object"}]}`, false},
-		{"object root without composition", `{"type":"object","properties":{}}`, false},
+		{"root anyOf without type", `{"anyOf":[{"type":"object"}]}`, true, "inputSchema.anyOf"},
+		{"root oneOf without type", `{"oneOf":[{"type":"object"}]}`, true, "inputSchema.oneOf"},
+		{"root anyOf with wrong type", `{"type":"string","anyOf":[{"type":"object"}]}`, true, "inputSchema.anyOf"},
+		{"root anyOf with wrong-case Type object", `{"Type":"object","anyOf":[{"type":"object"}]}`, true, "inputSchema.anyOf"},
+		{"root null anyOf with valid oneOf", `{"anyOf":null,"oneOf":[{"type":"object"}]}`, true, "inputSchema.oneOf"},
+		{"root null anyOf treated as absent", `{"anyOf":null}`, false, ""},
+		{"root null oneOf treated as absent", `{"oneOf":null}`, false, ""},
+		{"root wrong-case AnyOf ignored", `{"AnyOf":[{"type":"object"}]}`, false, ""},
+		{"root wrong-case OneOf ignored", `{"OneOf":[{"type":"object"}]}`, false, ""},
+		{"root anyOf with object type", `{"type":"object","anyOf":[{"required":["id"]}]}`, false, ""},
+		{"root oneOf with object type", `{"type":"object","oneOf":[{"required":["id"]}]}`, false, ""},
+		{"nested anyOf with object root", `{"type":"object","properties":{"id":{"anyOf":[{"type":"string"}]}}}`, false, ""},
+		{"root allOf", `{"allOf":[{"type":"object"}]}`, false, ""},
+		{"object root without composition", `{"type":"object","properties":{}}`, false, ""},
 	}
 
 	for _, tc := range cases {
@@ -632,8 +702,8 @@ func TestInvalidInputSchemaRoot(t *testing.T) {
 			if ok != tc.want {
 				t.Fatalf("finding present = %t, want %t", ok, tc.want)
 			}
-			if ok && (f.RuleID != "MCPX017" || f.Severity != SevLow || !strings.HasPrefix(f.Location, "inputSchema.")) {
-				t.Errorf("unexpected finding: %+v", f)
+			if ok && (f.RuleID != "MCPX017" || f.Severity != SevLow || f.Location != tc.wantLoc) {
+				t.Errorf("unexpected finding: %+v (want location %q)", f, tc.wantLoc)
 			}
 		})
 	}
@@ -650,6 +720,7 @@ func TestMissingToolAnnotations(t *testing.T) {
 		{"empty object", `{"name":"lookup","annotations":{}}`, true},
 		{"wrong shape", `{"name":"lookup","annotations":[]}`, true},
 		{"title only", `{"name":"lookup","annotations":{"title":"Lookup"}}`, false},
+		{"null title", `{"name":"lookup","annotations":{"title":null}}`, true},
 		{"read only false", `{"name":"lookup","annotations":{"readOnlyHint":false}}`, false},
 		{"destructive hint", `{"name":"lookup","annotations":{"destructiveHint":true}}`, false},
 		{"unknown extension only", `{"name":"lookup","annotations":{"vendorHint":"value"}}`, true},

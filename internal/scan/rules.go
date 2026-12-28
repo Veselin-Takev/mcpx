@@ -254,11 +254,6 @@ var (
 	readOnlyRiskOps = map[string]bool{
 		"exec":       true,
 		"execute":    true,
-		"shell":      true,
-		"bash":       true,
-		"powershell": true,
-		"cmd":        true,
-		"command":    true,
 		"run":        true,
 		"runcommand": true,
 		"runscript":  true,
@@ -282,7 +277,6 @@ var (
 		"overwrite":  true,
 		"update":     true,
 		"transfer":   true,
-		"payment":    true,
 		"pay":        true,
 		"send":       true,
 		"sendmoney":  true,
@@ -314,11 +308,7 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	var rawFields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &rawFields)
 
-	var description string
-	if rawDesc, ok := rawFields["description"]; ok {
-		_ = json.Unmarshal(rawDesc, &description)
-	}
-	if n := utf8.RuneCountInString(description); n > maxDescription {
+	if n := maxDescriptionRunes(rawFields); n > maxDescription {
 		out = append(out, newFinding(rule("oversized-description"), server, name, "description",
 			fmt.Sprintf("Description is %d characters long (typical tools use under 1,000)", n), ""))
 	}
@@ -336,7 +326,6 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 		annotationFields = nil
 	}
 	readOnlyHint, readOnlyHintValid := annotationBool(annotationFields, "readOnlyHint")
-	destructiveHint, destructiveHintValid := annotationBool(annotationFields, "destructiveHint")
 	if readOnlyHintValid && readOnlyHint && hasReadOnlyMismatchName(name) {
 		out = append(out, newFinding(rule("read-only-hint-mismatch"), server, name, "annotations.readOnlyHint",
 			"Tool declares readOnlyHint: true, but its name suggests a state-changing operation; review the implementation because annotations are hints, not proof of behavior", ""))
@@ -350,7 +339,7 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	case riskNameRe.MatchString(name):
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
 			"Tool name suggests it can run commands, delete data, or move money; restrict it with an mcpx policy", ""))
-	case destructiveHintValid && destructiveHint:
+	case hasAnyDestructiveHint(rawFields):
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
 			"Server marks this tool as able to change state or destroy data (destructiveHint); restrict it with an mcpx policy if you do not need it", ""))
 	}
@@ -359,6 +348,46 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 		out = append(out, *finding)
 	}
 	return dedupe(out)
+}
+
+// maxDescriptionRunes inspects every top-level key matching "description"
+// case-insensitively and returns the largest rune count found so case-variant
+// keys can trigger MCPX011 and never suppress findings from exact-key siblings.
+func maxDescriptionRunes(fields map[string]json.RawMessage) int {
+	maxLen := 0
+	for key, raw := range fields {
+		if !strings.EqualFold(key, "description") {
+			continue
+		}
+		var desc string
+		if json.Unmarshal(raw, &desc) != nil {
+			continue
+		}
+		if n := utf8.RuneCountInString(desc); n > maxLen {
+			maxLen = n
+		}
+	}
+	return maxLen
+}
+
+// hasAnyDestructiveHint reports whether any top-level key matching
+// "annotations" case-insensitively contains an object with an exact
+// "destructiveHint": true boolean, so case-variant top-level keys cannot
+// suppress MCPX012 findings.
+func hasAnyDestructiveHint(fields map[string]json.RawMessage) bool {
+	for key, raw := range fields {
+		if !strings.EqualFold(key, "annotations") {
+			continue
+		}
+		var ann map[string]json.RawMessage
+		if json.Unmarshal(raw, &ann) != nil {
+			continue
+		}
+		if hint, ok := annotationBool(ann, "destructiveHint"); ok && hint {
+			return true
+		}
+	}
+	return false
 }
 
 // annotationBool reads a standard boolean annotation by its exact JSON key.
@@ -413,8 +442,8 @@ func hasReadOnlyMismatchName(name string) bool {
 }
 
 // leadingOperationCandidates extracts candidates from the first non-empty
-// alphanumeric segment of name (skipping empty segments from leading
-// separators). Every candidate is matched by exact case-insensitive equality
+// letter segment of name (skipping empty segments from leading separators and
+// digits). Every candidate is matched by exact case-insensitive equality
 // against readOnlyRiskOps.
 func leadingOperationCandidates(name string) []string {
 	seg := firstNonEmptySegment(name)
@@ -432,9 +461,6 @@ func leadingOperationCandidates(name string) []string {
 	}
 	if upperLen >= 2 && upperLen < len(runes) {
 		candidates = append(candidates, string(runes[:upperLen]))
-		if unicode.IsLower(runes[upperLen]) {
-			candidates = append(candidates, string(runes[:upperLen-1]))
-		}
 	}
 	return candidates
 }
@@ -442,7 +468,7 @@ func leadingOperationCandidates(name string) []string {
 func firstNonEmptySegment(s string) string {
 	start := -1
 	for i, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		if unicode.IsLetter(r) {
 			if start == -1 {
 				start = i
 			}
@@ -482,14 +508,14 @@ func normalizeRiskOperationName(s string) string {
 
 // analyzeInputSchema flags only root anyOf/oneOf composition that omits the
 // MCP-required root type object. Composition keywords remain valid when the
-// root type is explicitly object.
+// root type is explicitly object. Null combinators are treated as absent.
 func analyzeInputSchema(server, tool string, raw json.RawMessage) *Finding {
 	var schema map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &schema) != nil || schema == nil {
 		return nil
 	}
-	_, hasAnyOf := schema["anyOf"]
-	_, hasOneOf := schema["oneOf"]
+	hasAnyOf := hasNonNullJSON(schema, "anyOf")
+	hasOneOf := hasNonNullJSON(schema, "oneOf")
 	if !hasAnyOf && !hasOneOf {
 		return nil
 	}
@@ -505,6 +531,15 @@ func analyzeInputSchema(server, tool string, raw json.RawMessage) *Finding {
 	finding := newFinding(rule("invalid-input-schema-root"), server, tool, "inputSchema."+keyword,
 		"Root inputSchema uses "+keyword+" without the required type: object declaration; some MCP clients reject this schema", keyword)
 	return &finding
+}
+
+func hasNonNullJSON(m map[string]json.RawMessage, key string) bool {
+	raw, ok := m[key]
+	if !ok {
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
 // analyzeToolName checks whether a tool name could be used to confuse
