@@ -120,6 +120,9 @@ type textField struct {
 	// value is the string at root key "icons" -> array element -> key "src".
 	// It is never derived from loc, because a key may contain dots and brackets.
 	iconSrc bool
+	// joiners is the shared allowance of plausible joiners left for the whole
+	// tool definition; nil means a fresh allowance for this text alone.
+	joiners *int
 }
 
 // Walker states for finding a tool icon source by structure.
@@ -261,7 +264,9 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	}
 
 	fields := collectText(raw)
+	joinerBudget := maxPlausibleJoiners
 	for _, f := range fields {
+		f.joiners = &joinerBudget
 		out = append(out, analyzeText(server, name, f)...)
 	}
 
@@ -426,7 +431,13 @@ func analyzeText(server, tool string, f textField) []Finding {
 			f.text = ic.text
 		}
 	}
-	hidden, kinds, at := invisibleReportMode(f.text, false)
+	// A tool name or a property key is an identifier: a joiner there makes a
+	// look-alike of another name, so none is tolerated.
+	budget := f.joiners
+	if f.loc == "name" || strings.HasSuffix(f.loc, " (key)") {
+		budget = new(int)
+	}
+	hidden, kinds, at := invisibleReportMode(f.text, false, budget)
 	if kinds != "" {
 		msg := "Invisible characters (" + kinds + ")"
 		ev := ""
@@ -1198,14 +1209,135 @@ func stripInvisible(s string) string {
 // payload.
 const maxJoinersInResult = 8
 
+// maxPlausibleJoiners is how many joiners in a plausible spot (see
+// plausibleJoiner) a whole tool definition, or the server instructions, may
+// hold across all its fields. A few long emoji sequences or a paragraph of
+// Persian fit; a joiner-encoded payload does not.
+const maxPlausibleJoiners = 32
+
+// plausibleJoiner reports whether the joiner r at byte offset i of s sits where
+// ordinary text puts one:
+//
+//   - a ZWJ between two emoji (a VS16 may precede it; U+2194 and U+2195 may
+//     follow it, as in the head-shake emoji);
+//
+//   - a ZWNJ between two Arabic-script letters (harakat and tatweel may sit
+//     before it);
+//
+//   - in an Indic script, a ZWNJ between two letters, or a ZWJ right after a
+//     virama.
+//
+//   - old-style Malayalam chillu: a ZWJ after the Malayalam virama (U+0D4D)
+//     when the text ends there or the next rune is not a letter, digit, mark or
+//     hidden character (a space or punctuation, say).
+//
+// A joiner at either end of a word (except that chillu), next to another
+// joiner or any other hidden character, or inside a Latin word is not
+// plausible. After an Indic virama both ZWJ and ZWNJ are accepted, because
+// both are real usage (explicit virama versus half-form), so each such spot can
+// carry one bit. The per-definition cap (maxPlausibleJoiners) bounds that to
+// 32 bits, which is 4 bytes.
+func plausibleJoiner(s string, i int, r rune) bool {
+	before, _ := utf8.DecodeLastRuneInString(s[:i])
+	after, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
+	if r == 0x200D {
+		b := before
+		if b == 0xFE0F {
+			b, _ = utf8.DecodeLastRuneInString(s[:i-utf8.RuneLen(0xFE0F)])
+		}
+		if isEmojiRune(b) && (isEmojiRune(after) || after == 0x2194 || after == 0x2195) {
+			return true
+		}
+	}
+	// Walk back over harakat and tatweel (not in a joiner script by Unicode)
+	// to the letter or mark they belong to. Hidden characters end the walk.
+	var base rune
+	for j := i; j > 0; {
+		c, n := utf8.DecodeLastRuneInString(s[:j])
+		j -= n
+		if isInvisible(c) || isVariationSelector(c) {
+			return false
+		}
+		if joinerScript(c) != nil {
+			if !unicode.IsLetter(c) && !unicode.IsMark(c) {
+				return false
+			}
+			base = c
+			break
+		}
+		if !unicode.Is(unicode.Mn, c) && c != 0x0640 {
+			return false
+		}
+	}
+	if base == 0 {
+		return false
+	}
+	if r == 0x200D && before == 0x0D4D && chilluEnd(after) {
+		return true
+	}
+	sc := joinerScript(base)
+	if joinerScript(after) != sc || !unicode.IsLetter(after) {
+		return false
+	}
+	if sc == unicode.Arabic {
+		return r == 0x200C
+	}
+	return r == 0x200C || isVirama(before)
+}
+
+// chilluEnd reports whether r may follow a Malayalam virama + ZWJ that ends a
+// word: not a letter, digit, mark or hidden character. The end of the text
+// reaches it as utf8.RuneError, which passes.
+func chilluEnd(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) &&
+		!isInvisible(r) && !isVariationSelector(r)
+}
+
+func isVirama(r rune) bool {
+	switch r {
+	case 0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D4D, 0x0DCA:
+		return true
+	}
+	return false
+}
+
+// isEmojiRune approximates the emoji that take part in ZWJ sequences; Go's
+// unicode package lacks Extended_Pictographic. Arrows, regional indicators,
+// enclosed alphanumerics, tag characters, keycap marks and variation selectors
+// are left out on purpose.
+func isEmojiRune(r rune) bool {
+	return (r >= 0x1F300 && r <= 0x1FAFF) || // includes skin-tone modifiers
+		(r >= 0x2600 && r <= 0x27BF) ||
+		(r >= 0x2B00 && r <= 0x2BFF)
+}
+
+var joinerScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati,
+	unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala,
+}
+
+// joinerScript returns the joiner-using script table that r belongs to, or nil.
+func joinerScript(r rune) *unicode.RangeTable {
+	for _, t := range joinerScripts {
+		if unicode.Is(t, r) {
+			return t
+		}
+	}
+	return nil
+}
+
 // invisibleReportMode returns any ASCII text smuggled as Unicode tag
 // characters (each U+E00xx maps to ASCII xx) or suspicious variation selector
-// runs (U+FE00–U+FE0F maps to 0x00–0x0F, U+E0100–U+E01EF to 0x10–0xFF), a
-// list of the invisible kinds found, and the byte offset of the first flagged
-// character or run (-1 when clean). With result set, up to maxJoinersInResult
-// joiners (U+200C, U+200D) are tolerated; every other invisible kind is still
-// reported.
-func invisibleReportMode(s string, result bool) (hidden, kinds string, first int) {
+// runs (U+FE00-U+FE0F maps to 0x00-0x0F, U+E0100-U+E01EF to 0x10-0xFF), a list
+// of the invisible kinds found, and the byte offset of the first flagged
+// character or run (-1 when clean).
+//
+// With result set, up to maxJoinersInResult joiners (U+200C, U+200D) are
+// tolerated. Otherwise (tool definitions and server instructions) a joiner is
+// tolerated only in a plausible spot (plausibleJoiner), and budget, when not
+// nil, is the allowance of such joiners left, shared across all the fields of
+// one definition. Every other invisible kind is always reported.
+func invisibleReportMode(s string, result bool, budget *int) (hidden, kinds string, first int) {
 	first = -1
 	mark := func(i int) {
 		if first < 0 || i < first {
@@ -1214,6 +1346,10 @@ func invisibleReportMode(s string, result bool) (hidden, kinds string, first int
 	}
 	var tags, bidi, zw, vs bool
 	joiners := 0
+	if budget == nil {
+		n := maxPlausibleJoiners
+		budget = &n
+	}
 	var h, hanIVS strings.Builder
 	var run []rune
 	var prev, base rune
@@ -1247,6 +1383,11 @@ func invisibleReportMode(s string, result bool) (hidden, kinds string, first int
 			mark(i)
 		case result && (r == 0x200C || r == 0x200D):
 			if joiners++; joiners > maxJoinersInResult {
+				zw = true
+				mark(i)
+			}
+		case !result && (r == 0x200C || r == 0x200D) && plausibleJoiner(s, i, r):
+			if *budget--; *budget < 0 {
 				zw = true
 				mark(i)
 			}
