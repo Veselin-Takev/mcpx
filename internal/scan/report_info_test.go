@@ -36,7 +36,7 @@ func TestInfoOnlyServerIsNotNoIssuesAndIsFolded(t *testing.T) {
 	if !strings.Contains(out, "no warnings") || !strings.Contains(out, "18 notes") {
 		t.Errorf("status should say no warnings and count the notes:\n%s", out)
 	}
-	if n := strings.Count(out, "high-risk-capability"); n != 1 {
+	if n := strings.Count(strings.Split(out, "Rule pages")[0], "high-risk-capability"); n != 1 {
 		t.Errorf("want one folded line, got %d:\n%s", n, out)
 	}
 	if !strings.Contains(out, "18 tools: browser_t00, browser_t01, browser_t02, browser_t03, browser_t04, +13 more") {
@@ -49,7 +49,7 @@ func TestInfoOnlyServerIsNotNoIssuesAndIsFolded(t *testing.T) {
 
 func TestVerboseListsEveryInfoFinding(t *testing.T) {
 	out := text(infoReport(map[string][]string{"s": {"a", "b", "c"}}), TextOptions{Verbose: true})
-	if n := strings.Count(out, "high-risk-capability"); n != 3 {
+	if n := strings.Count(strings.Split(out, "Rule pages")[0], "high-risk-capability"); n != 3 {
 		t.Errorf("want 3 lines in verbose mode, got %d:\n%s", n, out)
 	}
 }
@@ -203,5 +203,45 @@ func TestNextHintAlsoPrintsForInfoOnly(t *testing.T) {
 	out := text(infoReport(map[string][]string{"s": {"a"}}), TextOptions{})
 	if !strings.Contains(out, "; mcpx -c mcpx.yaml") {
 		t.Errorf("info-only report should still print the next-step hint:\n%s", out)
+	}
+}
+
+func TestRulePagesListEachShownRuleOnce(t *testing.T) {
+	r := infoReport(map[string][]string{"s": {"a", "b"}})
+	link := "https://rohitgollarahalli.github.io/mcpx/rules/MCPX012/"
+	if n := strings.Count(text(r, TextOptions{}), link); n != 1 {
+		t.Errorf("want the link once, got %d", n)
+	}
+	if strings.Contains(text(r, TextOptions{MinSeverity: SevHigh}), "Rule pages") {
+		t.Error("hidden findings should not be linked")
+	}
+}
+
+func TestRulePagesListOnlyShownRulesInIDOrder(t *testing.T) {
+	r := &Report{
+		Configs: []ConfigFile{{Path: "c.json", Client: "test", Servers: 1}},
+		Servers: []ServerResult{{Server: Server{Name: "s"}}},
+		// Listed out of ID order on purpose.
+		Findings: []Finding{
+			{RuleID: "MCPX012", Severity: SevInfo, Server: "s"},
+			{RuleID: "MCPX002", Severity: SevHigh, Server: "s"},
+			{RuleID: "MCPX001", Severity: SevCritical, Server: "s"},
+		},
+	}
+	base := "https://rohitgollarahalli.github.io/mcpx/rules/"
+	unicode := "  hidden-unicode         " + base + "MCPX001/\n"
+	injection := "  prompt-injection       " + base + "MCPX002/\n"
+	risky := "  high-risk-capability   " + base + "MCPX012/\n"
+
+	// The blank line and "Summary" show that nothing else follows in the list.
+	want := "Rule pages\n" + unicode + injection + risky + "\nSummary"
+	if out := text(r, TextOptions{}); !strings.Contains(out, want) {
+		t.Errorf("want this block:\n%s\ngot:\n%s", want, out)
+	}
+
+	// MCPX012 is only info, so --min-severity high leaves it out.
+	want = "Rule pages\n" + unicode + injection + "\nSummary"
+	if out := text(r, TextOptions{MinSeverity: SevHigh}); !strings.Contains(out, want) {
+		t.Errorf("want this block:\n%s\ngot:\n%s", want, out)
 	}
 }
