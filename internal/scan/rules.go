@@ -308,9 +308,10 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	var rawFields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &rawFields)
 
-	if n := maxDescriptionRunes(rawFields); n > maxDescription {
+	descriptionRunes, destructiveHint := inspectTopLevelRuleFields(raw)
+	if descriptionRunes > maxDescription {
 		out = append(out, newFinding(rule("oversized-description"), server, name, "description",
-			fmt.Sprintf("Description is %d characters long (typical tools use under 1,000)", n), ""))
+			fmt.Sprintf("Description is %d characters long (typical tools use under 1,000)", descriptionRunes), ""))
 	}
 
 	rawAnnotations := rawFields["annotations"]
@@ -339,7 +340,7 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	case riskNameRe.MatchString(name):
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
 			"Tool name suggests it can run commands, delete data, or move money; restrict it with an mcpx policy", ""))
-	case hasAnyDestructiveHint(rawFields):
+	case destructiveHint:
 		out = append(out, newFinding(rule("high-risk-capability"), server, name, "name",
 			"Server marks this tool as able to change state or destroy data (destructiveHint); restrict it with an mcpx policy if you do not need it", ""))
 	}
@@ -350,40 +351,89 @@ func AnalyzeTool(server string, raw json.RawMessage) []Finding {
 	return dedupe(out)
 }
 
-// maxDescriptionRunes inspects every top-level key matching "description"
-// case-insensitively and returns the largest rune count found so case-variant
-// keys can trigger MCPX011 and never suppress findings from exact-key siblings.
-func maxDescriptionRunes(fields map[string]json.RawMessage) int {
-	maxLen := 0
-	for key, raw := range fields {
-		if !strings.EqualFold(key, "description") {
-			continue
+// inspectTopLevelRuleFields token-walks the original tool object so duplicate
+// top-level keys are not discarded by decoding into a map. MCPX011 and MCPX012
+// are raising checks: any matching key occurrence may add a finding, and a
+// later duplicate or case variant must never suppress an earlier occurrence.
+// Matching is case-insensitive for the top-level description and annotations
+// keys. MCPX016 and MCPX018 deliberately keep their exact-key map lookups.
+func inspectTopLevelRuleFields(raw json.RawMessage) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return 0, false
+	}
+
+	maxDescriptionRunes := 0
+	hasDestructiveHint := false
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			break
 		}
-		var desc string
-		if json.Unmarshal(raw, &desc) != nil {
-			continue
+		key, ok := keyToken.(string)
+		if !ok {
+			break
 		}
-		if n := utf8.RuneCountInString(desc); n > maxLen {
-			maxLen = n
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			break
+		}
+
+		switch {
+		case strings.EqualFold(key, "description"):
+			var description string
+			if json.Unmarshal(value, &description) == nil {
+				if n := utf8.RuneCountInString(description); n > maxDescriptionRunes {
+					maxDescriptionRunes = n
+				}
+			}
+		case strings.EqualFold(key, "annotations"):
+			if hasAnyDestructiveHint(value) {
+				hasDestructiveHint = true
+			}
 		}
 	}
-	return maxLen
+	return maxDescriptionRunes, hasDestructiveHint
 }
 
-// hasAnyDestructiveHint reports whether any top-level key matching
-// "annotations" case-insensitively contains an object with an exact
-// "destructiveHint": true boolean, so case-variant top-level keys cannot
-// suppress MCPX012 findings.
-func hasAnyDestructiveHint(fields map[string]json.RawMessage) bool {
-	for key, raw := range fields {
-		if !strings.EqualFold(key, "annotations") {
+// hasAnyDestructiveHint token-walks one annotations object and accepts a true
+// destructiveHint key regardless of casing. This case-insensitive exception is
+// deliberately limited to MCPX012; MCPX016 and MCPX018 continue to require
+// their exact standard annotation keys. Token walking also avoids losing an
+// earlier true value when differently-cased duplicate hint keys are present.
+func hasAnyDestructiveHint(raw json.RawMessage) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return false
+	}
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return false
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return false
+		}
+		if !strings.EqualFold(key, "destructiveHint") {
 			continue
 		}
-		var ann map[string]json.RawMessage
-		if json.Unmarshal(raw, &ann) != nil {
-			continue
-		}
-		if hint, ok := annotationBool(ann, "destructiveHint"); ok && hint {
+		var hint *bool
+		if json.Unmarshal(value, &hint) == nil && hint != nil && *hint {
 			return true
 		}
 	}
@@ -520,8 +570,11 @@ func analyzeInputSchema(server, tool string, raw json.RawMessage) *Finding {
 		return nil
 	}
 	var rootType string
-	_ = json.Unmarshal(schema["type"], &rootType)
-	if rootType == "object" {
+	if json.Unmarshal(schema["type"], &rootType) == nil && rootType == "object" {
+		return nil
+	}
+	var rootTypes []string
+	if json.Unmarshal(schema["type"], &rootTypes) == nil && len(rootTypes) == 1 && rootTypes[0] == "object" {
 		return nil
 	}
 	keyword := "anyOf"

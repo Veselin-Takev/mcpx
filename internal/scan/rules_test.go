@@ -329,6 +329,10 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		{name: "run_status", description: "Check run status", readOnly: true, want: true},
 		{name: "update_status", description: "Check update status", readOnly: true, want: true},
 		{name: "create_time", description: "Return creation time", readOnly: true, want: true},
+		{name: "run_history", description: "Return run history", readOnly: true, want: true},
+		{name: "create_options", description: "Return creation options", readOnly: true, want: true},
+		{name: "drop_zone", description: "Describe a drop zone", readOnly: true, want: true},
+		{name: "transfer_status", description: "Return transfer status", readOnly: true, want: true},
 		// Uppercase-run positive cases.
 		{name: "WRITEfile", description: "Write a file", readOnly: true, want: true},
 		{name: "RMdir", description: "Remove directory", readOnly: true, want: true},
@@ -376,6 +380,9 @@ func TestReadOnlyHintMismatch(t *testing.T) {
 		{name: "EXECute", description: "Execute", readOnly: true, want: true},
 		{name: "SuDo", description: "Sudo", readOnly: true, want: true},
 		{name: "RUNcommand", description: "Run command", readOnly: true, want: true},
+		{name: "runcommand", description: "Run command", readOnly: true, want: true},
+		{name: "writefile", description: "Write file", readOnly: true, want: true},
+		{name: "sendemail", description: "Send email", readOnly: true, want: true},
 		{name: "RUNscript", description: "Run script", readOnly: true, want: true},
 		{name: "SENDemail", description: "Send email", readOnly: true, want: true},
 		{name: "SENDmoney", description: "Send money", readOnly: true, want: true},
@@ -484,7 +491,7 @@ func TestReadOnlyHintIgnoresDescription(t *testing.T) {
 	}
 }
 
-func TestToolAnnotationBooleanKeysAreExact(t *testing.T) {
+func TestToolAnnotationBooleanKeysAreRuleSpecific(t *testing.T) {
 	cases := []struct {
 		name                   string
 		raw                    string
@@ -500,7 +507,10 @@ func TestToolAnnotationBooleanKeysAreExact(t *testing.T) {
 		{"wrong-type read-only key ignored", `{"name":"delete_file","description":"Delete.","annotations":{"readOnlyHint":"true"}}`, false, true, true},
 		{"exact destructive key before case collision", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructiveHint":true,"destructivehint":false}}`, false, true, false},
 		{"exact destructive key after case collision", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructivehint":false,"destructiveHint":true}}`, false, true, false},
-		{"wrong-case destructive key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DestructiveHint":true}}`, false, false, true},
+		{"wrong-case destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DestructiveHint":true}}`, false, true, true},
+		{"lowercase destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructivehint":true}}`, false, true, true},
+		{"uppercase destructive key triggers MCPX012 but not MCPX018 validation", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"DESTRUCTIVEHINT":true}}`, false, true, true},
+		{"duplicate exact destructive keys cannot suppress an earlier true value", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"destructiveHint":true,"destructiveHint":false}}`, false, true, false},
 		{"wrong-case title key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"Title":"Lookup"}}`, false, false, true},
 		{"wrong-case idempotent key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"IdempotentHint":true}}`, false, false, true},
 		{"wrong-case openWorld key ignored", `{"name":"lookup_record","description":"Safe lookup.","annotations":{"OpenWorldHint":true}}`, false, false, true},
@@ -650,6 +660,55 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 	})
 }
 
+func TestDuplicateTopLevelKeysNeverSuppressMCPX011OrMCPX012(t *testing.T) {
+	longDescription := strings.Repeat("x", maxDescription+200)
+
+	for _, secondValue := range []string{`null`, `{}`, `[]`, `"x"`, `{"title":"t"}`} {
+		t.Run("duplicate annotations then "+secondValue, func(t *testing.T) {
+			raw := json.RawMessage(`{"name":"lookup","annotations":{"destructiveHint":true},"annotations":` + secondValue + `}`)
+			if _, ok := rulesOf(AnalyzeTool("srv", raw))["high-risk-capability"]; !ok {
+				t.Fatalf("later duplicate annotations value %s suppressed MCPX012", secondValue)
+			}
+		})
+	}
+
+	for _, secondValue := range []string{`null`, `5`, `{}`} {
+		t.Run("duplicate description then "+secondValue, func(t *testing.T) {
+			raw := json.RawMessage(`{"name":"lookup","annotations":{"title":"t"},"description":"` + longDescription + `","description":` + secondValue + `}`)
+			if _, ok := rulesOf(AnalyzeTool("srv", raw))["oversized-description"]; !ok {
+				t.Fatalf("later duplicate description value %s suppressed MCPX011", secondValue)
+			}
+		})
+	}
+}
+
+func TestOversizedDescriptionBoundaryAndExactKeyMatch(t *testing.T) {
+	for _, length := range []int{maxDescription, maxDescription + 1} {
+		t.Run(fmt.Sprintf("%d runes", length), func(t *testing.T) {
+			description := strings.Repeat("é", length)
+			raw, err := json.Marshal(map[string]any{"name": "lookup", "annotations": map[string]any{"title": "Lookup"}, "description": description})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, got := rulesOf(AnalyzeTool("srv", raw))["oversized-description"]
+			want := length > maxDescription
+			if got != want {
+				t.Errorf("oversized-description = %t, want %t", got, want)
+			}
+		})
+	}
+
+	for _, key := range []string{"descriptionExtra", "xdescription", "description.extra"} {
+		t.Run("non-matching key "+key, func(t *testing.T) {
+			longDescription := strings.Repeat("x", maxDescription+1)
+			raw := json.RawMessage(`{"name":"lookup","annotations":{"title":"t"},"` + key + `":"` + longDescription + `"}`)
+			if _, ok := rulesOf(AnalyzeTool("srv", raw))["oversized-description"]; ok {
+				t.Errorf("non-exact key %q triggered MCPX011", key)
+			}
+		})
+	}
+}
+
 func TestIdempotentHintIsValidAnnotation(t *testing.T) {
 	raw := json.RawMessage(`{"name":"lookup","annotations":{"idempotentHint":true}}`)
 	if _, ok := rulesOf(AnalyzeTool("srv", raw))["missing-tool-annotations"]; ok {
@@ -689,6 +748,9 @@ func TestInvalidInputSchemaRoot(t *testing.T) {
 		{"root wrong-case AnyOf ignored", `{"AnyOf":[{"type":"object"}]}`, false, ""},
 		{"root wrong-case OneOf ignored", `{"OneOf":[{"type":"object"}]}`, false, ""},
 		{"root anyOf with object type", `{"type":"object","anyOf":[{"required":["id"]}]}`, false, ""},
+		{"root anyOf with single-object type array", `{"type":["object"],"anyOf":[{}]}`, false, ""},
+		{"root oneOf with single-object type array", `{"type":["object"],"oneOf":[{}]}`, false, ""},
+		{"root anyOf with mixed type array", `{"type":["string","object"],"anyOf":[{}]}`, true, "inputSchema.anyOf"},
 		{"root oneOf with object type", `{"type":"object","oneOf":[{"required":["id"]}]}`, false, ""},
 		{"nested anyOf with object root", `{"type":"object","properties":{"id":{"anyOf":[{"type":"string"}]}}}`, false, ""},
 		{"root allOf", `{"allOf":[{"type":"object"}]}`, false, ""},
@@ -957,8 +1019,8 @@ func TestJoinerCapIsPerDefinition(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		props[fmt.Sprintf("p%d", i)] = map[string]any{"type": "string", "description": field}
 	}
-	one := map[string]any{"name": "t", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"p0": props["p0"]}}}
-	many := map[string]any{"name": "t", "inputSchema": map[string]any{"type": "object", "properties": props}}
+	one := map[string]any{"name": "t", "annotations": map[string]any{"title": "Tool"}, "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"p0": props["p0"]}}}
+	many := map[string]any{"name": "t", "annotations": map[string]any{"title": "Tool"}, "inputSchema": map[string]any{"type": "object", "properties": props}}
 	enc := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	if fs := AnalyzeTool("srv", enc(one)); len(fs) != 0 {
 		t.Fatalf("one field under the cap flagged: %+v", fs)

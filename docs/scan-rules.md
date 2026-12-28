@@ -137,18 +137,26 @@ Remove the server or ask the author to fix the description.
 
 ## MCPX011 oversized-description
 
-An unusually long description. Long text is where poisoning payloads hide, so
-read it in full once. This is a low finding and does not fail the default gate.
+A top-level tool description longer than 4,000 Unicode code points. Every
+case-insensitive `description` key occurrence is checked, including duplicate
+JSON keys; a later short or non-string value cannot suppress an earlier long
+string. Exactly 4,000 code points are allowed. Parameter descriptions and
+server instructions are not measured. This low finding does not fail the
+default gate.
 
 ## MCPX012 high-risk-capability
 
 The tool's name says it can execute code, delete data or move money (names
 such as `exec`, `shell`, `delete_file`, `drop_table`, `write_file`,
 `transfer`, `send_email`), or the server marks it with the
-`destructiveHint` annotation. The two cases have different messages. Some
-servers (Playwright MCP, for one) set `destructiveHint` on every tool that
-is not read-only, including `browser_hover` and `browser_resize`, so treat
-that hint as the server's claim rather than proof of a dangerous capability.
+`destructiveHint` annotation. For MCPX012 only, the nested annotation key is
+matched case-insensitively, so `DestructiveHint`, `destructivehint` and
+`DESTRUCTIVEHINT` can trigger the finding when set to boolean `true`. This does
+not change MCPX016's exact `readOnlyHint` lookup or MCPX018's exact standard
+annotation validation. The two cases have different messages. Some servers
+(Playwright MCP, for one) set `destructiveHint` on every tool that is not
+read-only, including `browser_hover` and `browser_resize`, so treat that hint
+as the server's claim rather than proof of a dangerous capability.
 This is informational: the tool may be fine, but consider an mcpx policy that
 requires approval or denies it. The text report folds these findings into
 one line per server; use `--verbose` to list each tool.
@@ -226,8 +234,10 @@ description, and MCPX016 uses a separate verb-only operation set (excluding
 nouns such as `shell`, `bash`, `powershell`, `cmd`, `command` and `payment`).
 
 The check inspects the first non-empty letter segment of the tool name
-(skipping empty segments from leading separators and digits such as
-`_delete_file`, `__delete`, `123delete` or `delete2file`) and matches complete
+(skipping leading separators and digits before the first letter segment;
+a later separator or digit ends that segment, so `delete2file` is read as
+`delete`, while `s3Delete` and `v2_delete` do not match). Names such as
+`_delete_file`, `__delete` and `123delete` are recognized. It matches complete
 leading verb tokens by exact case-insensitive equality across separator
 boundaries (`delete_file`, `remove-resource`, `create.note`), camelCase and
 PascalCase boundaries (`deleteFile`, `createNote`, `runTask`), and unusual
@@ -239,7 +249,8 @@ namespace prefix (`get_last_run`, `get_run_status`, `dry_run`, `getRunStatus`,
 `get_update_status`, `last_update`, `listCreateOptions`, `list_send_queue`,
 `Rdir`, `IOwrite`, `HTTPDelete`, `s3Delete`, `v2_delete`). Because matching is
 intentionally based on the leading verb token, names such as `run_status`,
-`update_status` and `create_time` are known positive cases.
+`update_status`, `create_time`, `run_history`, `create_options`, `drop_zone`
+and `transfer_status` are known positive cases.
 
 MCP annotations are hints, not guarantees about a tool's behavior. Treat this
 as an inconsistency to review against the implementation; it is not proof that
@@ -250,7 +261,9 @@ the annotation or tool name. Do not rely on the hint alone for access control.
 
 The MCP `inputSchema` root must declare `type: object`. A root `anyOf` or
 `oneOf` without that declaration can be rejected by some MCP clients and is
-reported as low severity.
+reported as low severity. Both `"type": "object"` and the single-entry
+array `"type": ["object"]` satisfy the root requirement. A mixed type array
+that also permits non-object values does not.
 
 Composition keywords remain valid below the root, and they may also appear
 alongside a root `type: object`. For example, a schema containing both
