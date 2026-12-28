@@ -570,6 +570,8 @@ func TestTopLevelJSONKeyCollisions(t *testing.T) {
 			{"duplicate exact annotations with later empty object still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":{}}`, true, true},
 			{"duplicate exact annotations with later null still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":null}`, true, true},
 			{"duplicate exact annotations with later false still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, true, false},
+			{"duplicate readOnlyHint false then true still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":false,"readOnlyHint":true}}`, true, false},
+			{"duplicate readOnlyHint true then false still flags MCPX016", `{"name":"delete_file","annotations":{"readOnlyHint":true,"readOnlyHint":false}}`, true, false},
 			{"annotations false before ANNOTATIONS true", `{"name":"delete_file","annotations":{"readOnlyHint":false},"ANNOTATIONS":{"readOnlyHint":true}}`, false, false},
 			{"ANNOTATIONS true before annotations false", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true},"annotations":{"readOnlyHint":false}}`, false, false},
 			{"ANNOTATIONS only ignored for MCPX016 and MCPX018", `{"name":"delete_file","ANNOTATIONS":{"readOnlyHint":true}}`, false, true},
